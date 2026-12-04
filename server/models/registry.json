@@ -113,7 +113,7 @@
       "engine": "gpu",
       "family": "ct2",
       "repo": "deepdml/faster-whisper-large-v3-turbo-ct2",
-      "bytes": null,
+      "bytes": 1621665983,
       "cpuModelId": "large-v3-turbo"
     },
     {
@@ -121,7 +121,7 @@
       "engine": "gpu",
       "family": "ct2",
       "repo": "Systran/faster-whisper-small.en",
-      "bytes": null,
+      "bytes": 486098798,
       "cpuModelId": "small.en"
     }
   ]
