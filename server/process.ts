@@ -1,0 +1,62 @@
+import { spawn } from 'node:child_process';
+export function runProcess(
+  command: string,
+  args: string[],
+  options: {
+    cwd?: string;
+    onLine?: (line: string) => void;
+    onStderr?: (text: string) => void;
+    signal?: AbortSignal;
+    timeoutMs?: number;
+  } = {},
+) {
+  return new Promise<string>((resolve, reject) => {
+    const child = spawn(command, args, {
+      cwd: options.cwd,
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      signal: options.signal,
+    });
+    let stdout = '',
+      stderr = '',
+      pending = '';
+    const timer = setTimeout(
+      () => {
+        child.kill();
+        reject(new Error('外部进程超时'));
+      },
+      options.timeoutMs ?? 24 * 3600000,
+    );
+    child.stdout.on('data', (chunk: Buffer) => {
+      const text = chunk.toString();
+      stdout += text;
+      pending += text;
+      const lines = pending.split(/\r?\n/);
+      pending = lines.pop() ?? '';
+      for (const l of lines) options.onLine?.(l);
+    });
+    child.stderr.on('data', (chunk: Buffer) => {
+      stderr = (stderr + chunk.toString()).slice(-16000);
+      options.onStderr?.(chunk.toString());
+    });
+    child.on('error', (err) => {
+      clearTimeout(timer);
+      reject(err);
+    });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      if (pending) options.onLine?.(pending);
+      if (code === 0) resolve(stdout);
+      else reject(new Error(`${command} 执行失败 (${code}): ${stderr || stdout.slice(-2000)}`));
+    });
+  });
+}
+export function parseJsonLine<T>(text: string): T {
+  const line = text
+    .trim()
+    .split(/\r?\n/)
+    .reverse()
+    .find((l) => l.startsWith('{'));
+  if (!line) throw new Error('外部进程未返回有效 JSON');
+  return JSON.parse(line) as T;
+}

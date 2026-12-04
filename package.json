@@ -1,0 +1,62 @@
+{
+  "name": "audio-caption-video",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "^22.13.0 || ^24.0.0",
+    "npm": ">=10"
+  },
+  "scripts": {
+    "start": "tsx scripts/start.ts",
+    "dev": "tsx scripts/start.ts",
+    "server": "tsx server/index.ts",
+    "web": "vite --host 127.0.0.1",
+    "build": "tsc --noEmit && vite build",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "studio": "remotion studio src/index.ts",
+    "smoke": "tsx scripts/smoke.ts",
+    "doctor": "node scripts/doctor.mjs",
+    "check": "npm run typecheck && npm test",
+    "test:e2e": "tsx scripts/e2e.ts",
+    "check:repository": "node scripts/check-repository.mjs"
+  },
+  "dependencies": {
+    "@fastify/multipart": "9.4.0",
+    "@fastify/static": "11.0.0",
+    "@remotion/bundler": "4.0.548",
+    "@remotion/cli": "4.0.548",
+    "@remotion/fonts": "4.0.548",
+    "@remotion/install-whisper-cpp": "4.0.548",
+    "@remotion/layout-utils": "4.0.548",
+    "@remotion/media": "4.0.548",
+    "@remotion/media-utils": "4.0.548",
+    "@remotion/player": "4.0.548",
+    "@remotion/renderer": "4.0.548",
+    "@remotion/zod-types": "4.0.548",
+    "fastify": "5.12.8",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "remotion": "4.0.548",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.7",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "5.2.0",
+    "tsx": "4.23.15",
+    "typescript": "5.9.3",
+    "vite": "8.4.1",
+    "vitest": "4.1.12"
+  },
+  "overrides": {
+    "ws": "^8.23.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/BUILDY0/audio-to-caption-video.git"
+  },
+  "license": "MIT"
+}

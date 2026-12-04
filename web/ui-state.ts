@@ -1,0 +1,92 @@
+import { formSchema, type FormSettings, type Caption } from '../src/schema';
+import type { Job } from '../server/batch';
+export type Model = {
+  id: string;
+  engine: string;
+  bytes: number | null;
+  installed: boolean;
+  cpuModelId: string;
+  download: null | {
+    status: string;
+    downloadedBytes: number;
+    totalBytes: number | null;
+    error?: string;
+  };
+};
+export type Backend = { cpu: boolean; gpu: boolean; reason: string; cpuEngineInstalled: boolean };
+export type SettingsTab = 'video' | 'captions' | 'asr';
+export type JobFilter = 'all' | 'active' | 'review' | 'done' | 'error';
+export const jobLabels: Record<Job['status'], string> = {
+  pending: '排队中',
+  normalizing: '处理音频',
+  transcribing: '转录中',
+  ready: '待渲染',
+  'awaiting-review': '待校对',
+  'render-pending': '等待渲染',
+  rendering: '渲染中',
+  done: '已完成',
+  error: '失败',
+  cancelled: '已取消',
+};
+export const isRunning = (job: Job) =>
+  ['pending', 'normalizing', 'transcribing', 'render-pending', 'rendering'].includes(job.status);
+export const canEditJob = (job: Job) => !isRunning(job);
+export function matchesJobFilter(job: Job, filter: JobFilter) {
+  if (filter === 'all') return true;
+  if (filter === 'active') return isRunning(job);
+  if (filter === 'review') return ['ready', 'awaiting-review'].includes(job.status);
+  if (filter === 'done') return job.status === 'done';
+  return ['error', 'cancelled'].includes(job.status);
+}
+export const localUrl = (url: string) => url.replace('http://127.0.0.1:3001', '');
+export function bytes(value: number | null) {
+  return value === null
+    ? '体积待确认'
+    : value >= 1e9
+      ? (value / 1e9).toFixed(2) + ' GB'
+      : (value / 1e6).toFixed(1) + ' MB';
+}
+export const draftSignature = (settings: FormSettings, lines: Caption[]) =>
+  JSON.stringify({ settings: formSchema.parse(settings), lines });
+export function hasAsrChanges(job: Job, settings: FormSettings) {
+  const source = job.transcriptionConfig ?? job.settings;
+  return (['backend', 'modelId', 'language', 'speechStartSec'] as const).some(
+    (key) => settings[key] !== source[key],
+  );
+}
+export function transcriptionProblem(settings: FormSettings, models: Model[], backend?: Backend) {
+  const model = models.find((m) => m.id === settings.modelId);
+  if (!model) return '模型列表正在加载。';
+  if (settings.modelId.endsWith('.en') && !['en', 'auto'].includes(settings.language))
+    return '该 .en 模型只支持英语，请选择多语言模型。';
+  if (settings.backend === 'cpu' && model.engine !== 'cpu') return 'CPU 模式需要选择 ggml 模型。';
+  if (settings.backend === 'gpu' && backend && !backend.gpu)
+    return 'GPU 当前不可用，请选择 CPU 或自动模式。';
+  if (!model.installed) return '选中的模型未安装，请先下载。';
+  if (
+    settings.backend === 'auto' &&
+    model.engine === 'gpu' &&
+    !models.find((m) => m.id === model.cpuModelId)?.installed
+  )
+    return '自动模式需要安装对应 CPU 模型，以便 GPU 不可用时回退。';
+  return '';
+}
+export function backendModel(
+  settings: FormSettings,
+  backend: FormSettings['backend'],
+  models: Model[],
+) {
+  const selected = models.find((m) => m.id === settings.modelId);
+  if (backend === 'auto') return settings.modelId;
+  const desired = backend === 'cpu' ? 'cpu' : 'gpu';
+  if (selected?.engine === desired) return selected.id;
+  const corresponding =
+    backend === 'cpu'
+      ? selected?.cpuModelId
+      : models.find((m) => m.engine === 'gpu' && m.cpuModelId === selected?.id)?.id;
+  return (
+    models.find((m) => m.id === corresponding)?.id ??
+    models.find((m) => m.engine === desired && m.installed)?.id ??
+    (backend === 'cpu' ? 'small.en' : 'fw-large-v3-turbo')
+  );
+}

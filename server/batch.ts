@@ -1,0 +1,422 @@
+import { EventEmitter } from 'node:events';
+import { randomUUID } from 'node:crypto';
+import path from 'node:path';
+import { readFile, writeFile, rename } from 'node:fs/promises';
+import {
+  formSchema,
+  videoPropsSchema,
+  captionSchema,
+  type FormSettings,
+  type VideoProps,
+  type Caption,
+} from '../src/schema';
+import { toSrt, validateTimeline } from '../src/caption-utils';
+import { preserveAsrCaptions } from '../src/asr-captions';
+import { getAsset, safeOutputName, assets } from './assets';
+import { normalizeAudio, trimForAsr } from './audio';
+import { selectAdapter, cpuAdapter } from './asr/router';
+import { gpuGate } from './asr/serial-gate';
+import { getModel, isModelInstalled } from './models/manager';
+import { renderVideo } from './render';
+import { DATA, UPLOADS, OUT, API_ORIGIN } from './paths';
+export type JobStatus =
+  | 'pending'
+  | 'normalizing'
+  | 'transcribing'
+  | 'ready'
+  | 'awaiting-review'
+  | 'render-pending'
+  | 'rendering'
+  | 'done'
+  | 'error'
+  | 'cancelled';
+export type Job = {
+  id: string;
+  assetId: string;
+  name: string;
+  title: string;
+  status: JobStatus;
+  progress: number;
+  stage: string;
+  settings: FormSettings;
+  props?: VideoProps;
+  backendUsed?: string;
+  notice?: string;
+  error?: string;
+  output?: string;
+  srt?: string;
+  createdAt: string;
+  stem: string;
+  outputStale?: boolean;
+  needsTranscription?: boolean;
+  sourceCaptions?: Caption[];
+  transcriptionConfig?: Pick<FormSettings, 'backend' | 'modelId' | 'language' | 'speechStartSec'>;
+};
+const transcriptionKeys = ['backend', 'modelId', 'language', 'speechStartSec'] as const;
+function getTranscriptionConfig(settings: FormSettings) {
+  return {
+    backend: settings.backend,
+    modelId: settings.modelId,
+    language: settings.language,
+    speechStartSec: settings.speechStartSec,
+  };
+}
+function validateSettings(settings: FormSettings) {
+  for (const key of ['bgImage', 'titleImage'] as const) {
+    if (
+      settings[key] &&
+      !Array.from(assets.values()).some((a) => a.kind === 'image' && a.url === settings[key])
+    )
+      throw new Error((key === 'bgImage' ? '背景图片' : '标题图片') + '必须先通过本机上传');
+  }
+  if (settings.modelId.endsWith('.en') && !['en', 'auto'].includes(settings.language))
+    throw new Error('当前 .en 模型只支持英语，请选择多语言模型');
+}
+const queueServices = {
+  getAsset,
+  safeOutputName,
+  normalizeAudio,
+  trimForAsr,
+  selectAdapter,
+  renderVideo,
+  writeFile,
+  readFile,
+  rename,
+};
+export class BatchQueue extends EventEmitter {
+  private services: typeof queueServices;
+  constructor(overrides: Partial<typeof queueServices> = {}) {
+    super();
+    this.services = { ...queueServices, ...overrides };
+  }
+  jobs: Job[] = [];
+  private running = 0;
+  private active = new Set<string>();
+  private controllers = new Map<string, AbortController>();
+  private writes = Promise.resolve();
+  private persistTimer?: ReturnType<typeof setTimeout>;
+  async load() {
+    try {
+      this.jobs = JSON.parse(await this.services.readFile(path.join(DATA, 'jobs.json'), 'utf8'));
+      for (const job of this.jobs) {
+        job.settings = formSchema.parse(job.settings);
+        if (job.props) {
+          job.props = videoPropsSchema.parse(job.props);
+          job.transcriptionConfig ??= getTranscriptionConfig(job.settings);
+        }
+        if (
+          ['pending', 'normalizing', 'transcribing', 'render-pending', 'rendering'].includes(
+            job.status,
+          )
+        ) {
+          job.status = 'error';
+          job.stage = '服务重启，任务已中断';
+          job.error = '可点击重试继续处理';
+        }
+      }
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
+    }
+  }
+  private emitChange() {
+    this.emit('change', this.jobs);
+    if (!this.persistTimer)
+      this.persistTimer = setTimeout(() => {
+        this.persistTimer = undefined;
+        const json = JSON.stringify(this.jobs, null, 2);
+        this.writes = this.writes
+          .then(async () => {
+            const temp = path.join(DATA, 'jobs.tmp');
+            await this.services.writeFile(temp, json);
+            await this.services.rename(temp, path.join(DATA, 'jobs.json'));
+          })
+          .catch((e) => console.error('队列保存失败', e));
+      }, 250);
+  }
+  private update(job: Job, patch: Partial<Job>) {
+    Object.assign(job, patch);
+    this.emitChange();
+  }
+  submit(input: { files: { assetId: string; title?: string }[]; settings: unknown }) {
+    const settings = formSchema.parse(input.settings);
+    validateSettings(settings);
+    if (!input.files.length || input.files.length > 100) throw new Error('每批需包含 1~100 个音频');
+    const prepared = input.files.map((file) => ({
+      file,
+      asset: this.services.getAsset(file.assetId, 'audio'),
+    }));
+    const newJobs: Job[] = prepared.map(({ file, asset }) => {
+      const id = randomUUID();
+      return {
+        id,
+        assetId: asset.id,
+        name: asset.name,
+        title: file.title ?? settings.title,
+        status: 'pending' as const,
+        progress: 0,
+        stage: '等待处理',
+        settings: { ...settings },
+        createdAt: new Date().toISOString(),
+        stem: this.services.safeOutputName(asset.name) + '-' + id.slice(0, 8),
+      };
+    });
+    this.jobs.push(...newJobs);
+    this.emitChange();
+    this.pump();
+    return newJobs;
+  }
+  approve(id: string, rawLines: unknown) {
+    const job = this.get(id);
+    if (job.status !== 'awaiting-review' || !job.props) throw new Error('任务当前不在校对阶段');
+    const parsed = captionSchema.array().parse(rawLines);
+    const lines = validateTimeline(parsed, job.props.durationMs);
+    this.update(job, {
+      props: { ...job.props, lines },
+      status: 'render-pending',
+      stage: '校对已确认，等待渲染',
+      progress: 40,
+    });
+    this.pump();
+    return job;
+  }
+
+  originalSegments(id: string) {
+    const job = this.get(id);
+    if (
+      this.active.has(id) ||
+      !['done', 'ready', 'awaiting-review', 'error', 'cancelled'].includes(job.status) ||
+      !job.props
+    )
+      throw new Error('任务处理结束后才能恢复原始分段');
+    if (!job.sourceCaptions)
+      throw new Error(
+        '旧任务没有保留原始模型分段，需要重新转录才能获取，不能从切过的字幕反推准确时间',
+      );
+    return {
+      lines: preserveAsrCaptions(job.sourceCaptions, job.props.durationMs),
+      notice: '仅恢复为草稿，未保存；将替换当前文字校对，请确认后再保存。',
+    };
+  }
+  edit(
+    id: string,
+    input: { settings: unknown; lines?: unknown; render?: boolean; retranscribe?: boolean },
+  ) {
+    const job = this.get(id);
+    if (
+      this.active.has(id) ||
+      !['done', 'ready', 'awaiting-review', 'error', 'cancelled'].includes(job.status)
+    )
+      throw new Error('任务正在处理，请等结束或取消后再编辑');
+    const settings = formSchema.parse(input.settings);
+    validateSettings(settings);
+    const config = job.transcriptionConfig ?? getTranscriptionConfig(job.settings);
+    const changed = transcriptionKeys.some((key) => settings[key] !== config[key]);
+    if (job.props && settings.speechStartSec * 1000 >= job.props.durationMs)
+      throw new Error('语音起点不能超出音频时长');
+    if (input.render && changed && !input.retranscribe)
+      throw new Error('后端、模型、语言或语音起点已改变，请选择重新转录');
+    if (input.render && !job.props && !input.retranscribe)
+      throw new Error('该任务还没有字幕，请先重新转录');
+    const lines = job.props
+      ? validateTimeline(
+          captionSchema.array().parse(input.lines ?? job.props.lines),
+          job.props.durationMs,
+        )
+      : undefined;
+    const props = job.props
+      ? videoPropsSchema.parse({ ...job.props, ...settings, title: settings.title, lines })
+      : undefined;
+    const patch: Partial<Job> = {
+      settings,
+      title: settings.title,
+      props,
+      transcriptionConfig: config,
+      needsTranscription: changed || !props,
+      outputStale: Boolean(job.output) || job.outputStale,
+      status: props ? 'ready' : 'error',
+      stage: props ? '修改已保存，等待重新渲染' : '修改已保存，请重新转录',
+      error: undefined,
+      progress: props ? 40 : 0,
+    };
+    if (input.render) {
+      const transcribe = input.retranscribe || !props;
+      Object.assign(patch, {
+        props: transcribe ? undefined : props,
+        status: transcribe ? 'pending' : 'render-pending',
+        stage: transcribe ? '等待重新转录' : '等待重新渲染',
+        progress: transcribe ? 0 : 40,
+        stem: this.services.safeOutputName(job.name) + '-' + randomUUID().slice(0, 8),
+      });
+    }
+    this.update(job, patch);
+    if (input.render) this.pump();
+    return job;
+  }
+  retry(id: string) {
+    const job = this.get(id);
+    return this.edit(id, {
+      settings: { ...job.settings, title: job.title },
+      render: true,
+      retranscribe: job.needsTranscription || !job.props,
+    });
+  }
+  cancel(id: string) {
+    const job = this.get(id);
+    if (['done', 'error', 'cancelled'].includes(job.status)) return job;
+    this.controllers.get(id)?.abort();
+    this.update(job, { status: 'cancelled', stage: '已取消' });
+    this.pump();
+    return job;
+  }
+  get(id: string) {
+    const job = this.jobs.find((j) => j.id === id);
+    if (!job) throw new Error('任务不存在');
+    return job;
+  }
+  private pump() {
+    for (const job of this.jobs) {
+      if (this.running >= 2) break;
+      if (!['pending', 'render-pending'].includes(job.status) || this.active.has(job.id)) continue;
+      if (this.running >= job.settings.jobConcurrency) continue;
+      this.running++;
+      this.active.add(job.id);
+      const controller = new AbortController();
+      this.controllers.set(job.id, controller);
+      void this.execute(job, controller.signal)
+        .catch((e) => {
+          if (controller.signal.aborted) {
+            this.update(job, { status: 'cancelled', stage: '已取消' });
+          } else
+            this.update(job, {
+              status: 'error',
+              stage: '处理失败',
+              error: e instanceof Error ? e.message : String(e),
+            });
+        })
+        .finally(() => {
+          this.running--;
+          this.active.delete(job.id);
+          this.controllers.delete(job.id);
+          this.pump();
+        });
+    }
+  }
+  private async execute(job: Job, signal: AbortSignal) {
+    if (!job.props) {
+      this.update(job, {
+        status: 'normalizing',
+        stage: '音频归一化（16kHz / 单声道）',
+        progress: 2,
+      });
+      const asset = this.services.getAsset(job.assetId, 'audio');
+      const normalized = await this.services.normalizeAudio(
+        path.join(UPLOADS, asset.filename),
+        job.id,
+        signal,
+      );
+      if (job.settings.speechStartSec * 1000 >= normalized.durationMs)
+        throw new Error('语音起点不能超出音频时长');
+      const asrPath = await this.services.trimForAsr(
+        normalized.path,
+        job.id,
+        job.settings.speechStartSec,
+        signal,
+      );
+      const req = {
+        audioPath: asrPath,
+        durationMs: normalized.durationMs,
+        speechStartSec: job.settings.speechStartSec,
+        language: job.settings.language,
+        modelId: job.settings.modelId,
+        backend: job.settings.backend,
+        signal,
+        onProgress: (p: number) => this.update(job, { progress: Math.round(5 + p * 30) }),
+      };
+      let selection = await this.services.selectAdapter(req);
+      signal.throwIfAborted();
+      this.update(job, {
+        status: 'transcribing',
+        stage: '离线语音转录（首次会安装 CPU 引擎）',
+        progress: 5,
+        backendUsed: selection.adapter.id,
+        notice: selection.notice,
+      });
+      let captions: Caption[];
+      try {
+        if (selection.adapter.id === 'faster-whisper') {
+          captions = await gpuGate.run(
+            () => selection.adapter.transcribe({ ...req, modelId: selection.modelId }),
+            signal,
+          );
+        } else
+          captions = await selection.adapter.transcribe({ ...req, modelId: selection.modelId });
+      } catch (e) {
+        if (
+          signal.aborted ||
+          job.settings.backend !== 'auto' ||
+          selection.adapter.id !== 'faster-whisper'
+        )
+          throw e;
+        const cpuModel = getModel(getModel(job.settings.modelId).cpuModelId);
+        if (!(await isModelInstalled(cpuModel)))
+          throw new Error('GPU 失败且回退 CPU 模型未安装：' + String(e));
+        selection = { adapter: cpuAdapter, modelId: cpuModel.id };
+        this.update(job, {
+          backendUsed: 'whisper-cpp',
+          notice: 'GPU 转录失败，已回退 CPU：' + String(e),
+        });
+        captions = await cpuAdapter.transcribe({ ...req, modelId: cpuModel.id });
+      }
+      // Model timing takes priority: no character-proportional splitting for new jobs.
+      const lines = preserveAsrCaptions(captions, normalized.durationMs);
+      signal.throwIfAborted();
+      const props = videoPropsSchema.parse({
+        ...job.settings,
+        audioSrc: API_ORIGIN + '/media/' + job.id + '.wav',
+        durationMs: normalized.durationMs,
+        title: job.title,
+        lines,
+      });
+      const srt = job.stem + '.srt';
+      await this.services.writeFile(path.join(OUT, srt), toSrt(lines), 'utf8');
+      this.update(job, {
+        props,
+        srt: '/outputs/' + encodeURIComponent(srt),
+        progress: 40,
+        sourceCaptions: captions.map((c) => ({ ...c })),
+        transcriptionConfig: getTranscriptionConfig(job.settings),
+        needsTranscription: false,
+      });
+      if (job.settings.review) {
+        this.update(job, {
+          status: 'awaiting-review',
+          stage: lines.length ? '等待人工校对' : '未识别到语音，请校对或检查模型 / 语言',
+        });
+        return;
+      }
+    }
+    signal.throwIfAborted();
+    const props = job.props!;
+    await this.services.writeFile(path.join(OUT, job.stem + '.srt'), toSrt(props.lines), 'utf8');
+    this.update(job, {
+      status: 'rendering',
+      stage: `正在渲染 ${props.width} × ${props.height} / ${props.fps}fps MP4`,
+      progress: 42,
+      srt: '/outputs/' + encodeURIComponent(job.stem + '.srt'),
+    });
+    await this.services.renderVideo(props, path.join(OUT, job.stem + '.mp4'), {
+      signal,
+      concurrency: job.settings.renderConcurrency,
+      onProgress: (p) => this.update(job, { progress: Math.round(42 + p * 57) }),
+    });
+    signal.throwIfAborted();
+    this.update(job, {
+      status: 'done',
+      stage: '已完成',
+      progress: 100,
+      output: '/outputs/' + encodeURIComponent(job.stem + '.mp4'),
+      outputStale: false,
+    });
+  }
+}
+export const batchQueue = new BatchQueue();

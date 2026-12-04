@@ -1,0 +1,888 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { VideoPreview } from './VideoPreview';
+import { SettingsPanel } from './SettingsPanel';
+import { CaptionEditor } from './CaptionEditor';
+import {
+  defaultForm,
+  demoProps,
+  formSchema,
+  videoPropsSchema,
+  captionSchema,
+  type FormSettings,
+  type Caption,
+} from '../src/schema';
+import { validateTimeline } from '../src/caption-utils';
+import type { Asset } from '../server/assets';
+import type { Job } from '../server/batch';
+import { api, uploadFiles } from './api';
+import {
+  jobLabels,
+  isRunning,
+  canEditJob,
+  matchesJobFilter,
+  draftSignature,
+  hasAsrChanges,
+  transcriptionProblem,
+  localUrl,
+  bytes,
+  type Model,
+  type Backend,
+  type SettingsTab,
+  type JobFilter,
+} from './ui-state';
+type PendingAsset = Asset & { title: string };
+type Editor = { jobId: string; settings: FormSettings; lines: Caption[]; baseline: string };
+type Notice = { text: string; error: boolean };
+export function App() {
+  const [batchSettings, setBatchSettings] = useState<FormSettings>(defaultForm);
+  const [pendingFiles, setPendingFiles] = useState<PendingAsset[]>([]);
+  const [jobs, setJobs] = useState<Job[]>([]),
+    [models, setModels] = useState<Model[]>([]),
+    [backend, setBackend] = useState<Backend>();
+  const [editor, setEditor] = useState<Editor | null>(null),
+    [selectedId, setSelectedId] = useState<string>();
+  const [tab, setTab] = useState<SettingsTab>('video'),
+    [filter, setFilter] = useState<JobFilter>('all'),
+    [search, setSearch] = useState('');
+  const [connected, setConnected] = useState(false),
+    [busy, setBusy] = useState<string | null>(null),
+    [progress, setProgress] = useState(0),
+    [drag, setDrag] = useState(false);
+  const [notice, setNotice] = useState<Notice | null>(null),
+    [studioBusy, setStudioBusy] = useState(false),
+    [studioUrl, setStudioUrl] = useState('');
+  const [captionSnapshot, setCaptionSnapshot] = useState<Caption[] | null>(null),
+    [presetName, setPresetName] = useState('');
+  const [presets, setPresets] = useState<Record<string, FormSettings>>(() => {
+    try {
+      return JSON.parse(localStorage.getItem('acv-presets') ?? '{}');
+    } catch {
+      return {};
+    }
+  });
+  const audioInput = useRef<HTMLInputElement>(null),
+    titleInput = useRef<HTMLInputElement>(null),
+    backgroundInput = useRef<HTMLInputElement>(null);
+  const lastValid = useRef<FormSettings>(defaultForm);
+  const form = editor?.settings ?? batchSettings;
+  const selected = jobs.find((job) => job.id === selectedId),
+    editing = jobs.find((job) => job.id === editor?.jobId);
+  const parsedForm = formSchema.safeParse(form);
+  const formError = parsedForm.success
+    ? ''
+    : parsedForm.error.issues.map((issue) => issue.message).join('；');
+  const dirty = Boolean(
+    editor && (!parsedForm.success || draftSignature(form, editor.lines) !== editor.baseline),
+  );
+  const asrChanged = Boolean(editing && hasAsrChanges(editing, form));
+  const asrProblem = transcriptionProblem(form, models, backend);
+  let captionError = '';
+  if (editor && editing?.props) {
+    try {
+      validateTimeline(captionSchema.array().parse(editor.lines), editing.props.durationMs);
+    } catch (error) {
+      captionError = error instanceof Error ? error.message : '字幕时间不合法';
+    }
+  }
+  const lock = Boolean(busy);
+  const editable = Boolean(editing && canEditJob(editing));
+  const renderDisabled =
+    lock ||
+    !connected ||
+    !editable ||
+    !editing?.props ||
+    asrChanged ||
+    Boolean(formError || captionError);
+  const inform = (text: string, error = false) => setNotice({ text, error });
+  const patch = (value: Partial<FormSettings>) => {
+    if (editor)
+      setEditor((old) => (old ? { ...old, settings: { ...old.settings, ...value } } : old));
+    else setBatchSettings((old) => ({ ...old, ...value }));
+  };
+  const patchLines = (lines: Caption[]) => setEditor((old) => (old ? { ...old, lines } : old));
+  const refreshModels = async () => {
+    try {
+      setModels((await api<{ models: Model[] }>('/api/models/list')).models);
+    } catch (error) {
+      inform(error instanceof Error ? error.message : String(error), true);
+    }
+  };
+  const refreshBackend = async () => {
+    try {
+      setBackend(await api<Backend>('/api/backends'));
+    } catch (error) {
+      inform(String(error), true);
+    }
+  };
+  useEffect(() => {
+    void refreshModels();
+    void refreshBackend();
+    const source = new EventSource('/api/batch/status');
+    source.onmessage = (event) => {
+      try {
+        setJobs(JSON.parse(event.data).jobs);
+        setConnected(true);
+      } catch {
+        setConnected(false);
+      }
+    };
+    source.onerror = () => setConnected(false);
+    const interval = setInterval(() => void refreshModels(), 5000);
+    return () => {
+      source.close();
+      clearInterval(interval);
+    };
+  }, []);
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+    };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [dirty]);
+  const previewProps = useMemo(() => {
+    const source = selected?.props ?? demoProps;
+    const raw = editor?.settings ?? (selected?.props ? selected.settings : batchSettings);
+    const validated = formSchema.safeParse(raw);
+    if (validated.success) lastValid.current = validated.data;
+    const settings = validated.success ? validated.data : lastValid.current;
+    const lines = (editor && selected?.id === editor.jobId ? editor.lines : source.lines).filter(
+      (line) => captionSchema.safeParse(line).success,
+    );
+    return videoPropsSchema.parse({
+      ...source,
+      ...settings,
+      audioSrc: localUrl(source.audioSrc),
+      durationMs: source.durationMs,
+      lines,
+      title: editor
+        ? settings.title
+        : selected?.props
+          ? selected.title
+          : settings.title || demoProps.title,
+      bgImage: settings.bgImage ? localUrl(settings.bgImage) : null,
+      titleImage: settings.titleImage ? localUrl(settings.titleImage) : null,
+    });
+  }, [editor, selected, batchSettings]);
+  function canLeave() {
+    return !lock && (!dirty || window.confirm('当前任务有未保存修改。放弃草稿并切换吗？'));
+  }
+  function newBatch() {
+    if (!canLeave()) return;
+    setEditor(null);
+    setSelectedId(undefined);
+    setCaptionSnapshot(null);
+    setNotice(null);
+  }
+  function openJob(job: Job, caption = false) {
+    if (job.id === editor?.jobId) {
+      if (caption && job.props) setCaptionSnapshot(editor.lines.map((line) => ({ ...line })));
+      return;
+    }
+    if (!canLeave()) return;
+    setCaptionSnapshot(null);
+    setSelectedId(job.id);
+    setNotice(null);
+    if (!canEditJob(job)) {
+      setEditor(null);
+      return;
+    }
+    const settings = formSchema.parse({ ...job.settings, title: job.title }),
+      lines = job.props?.lines.map((line) => ({ ...line })) ?? [];
+    setEditor({ jobId: job.id, settings, lines, baseline: draftSignature(settings, lines) });
+    setTab(caption ? 'captions' : 'video');
+    if (caption && job.props) setCaptionSnapshot(lines.map((line) => ({ ...line })));
+  }
+  async function upload(files: File[], target: 'audio' | 'title' | 'background' = 'audio') {
+    if (!files.length || lock) return;
+    setBusy('upload');
+    setProgress(0);
+    setNotice(null);
+    try {
+      const result = await uploadFiles(files, setProgress);
+      if (target === 'audio') {
+        setPendingFiles((old) => [
+          ...old,
+          ...result.assets
+            .filter((asset) => asset.kind === 'audio')
+            .map((asset) => ({ ...asset, title: '' })),
+        ]);
+        if (result.assets.some((asset) => asset.kind === 'image'))
+          inform('图片请在画面设置中上传。');
+      } else {
+        const image = result.assets.find((asset) => asset.kind === 'image');
+        if (image) patch(target === 'title' ? { titleImage: image.url } : { bgImage: image.url });
+      }
+    } catch (error) {
+      inform(error instanceof Error ? error.message : String(error), true);
+    } finally {
+      setBusy(null);
+    }
+  }
+  async function submit() {
+    if (lock || asrProblem || formError || !pendingFiles.length) return;
+    setBusy('submit');
+    setNotice(null);
+    try {
+      const result = await api<{ jobs: Job[] }>('/api/batch', {
+        settings: formSchema.parse(batchSettings),
+        files: pendingFiles.map((asset) => ({
+          assetId: asset.id,
+          title: asset.title || batchSettings.title || asset.name.replace(/\.[^.]+$/, ''),
+        })),
+      });
+      setPendingFiles([]);
+      setSelectedId(result.jobs[0]?.id);
+      setEditor(null);
+      setFilter('all');
+      setSearch('');
+      inform(
+        '已提交 ' +
+          result.jobs.length +
+          ' 个任务' +
+          (batchSettings.review ? '，转录完成后在队列中校对。' : '。'),
+      );
+    } catch (error) {
+      inform(error instanceof Error ? error.message : String(error), true);
+    } finally {
+      setBusy(null);
+    }
+  }
+  async function saveTask(render = false, retranscribe = false) {
+    if (!editor || !editing || lock) return;
+    if (
+      retranscribe &&
+      editing.props &&
+      !window.confirm(
+        '重新转录将用模型重新生成字幕。现有草稿和校对文本不会用于新的转录，旧成片文件保留。继续吗？',
+      )
+    )
+      return;
+    setBusy('save');
+    setNotice(null);
+    try {
+      const updated = await api<Job>('/api/jobs/' + editor.jobId + '/edit', {
+        settings: formSchema.parse(editor.settings),
+        lines: editing.props ? editor.lines : undefined,
+        render,
+        retranscribe,
+      });
+      setJobs((old) => old.map((job) => (job.id === updated.id ? updated : job)));
+      setCaptionSnapshot(null);
+      const settings = formSchema.parse({ ...updated.settings, title: updated.title });
+      const lines = updated.props?.lines.map((line) => ({ ...line })) ?? [];
+      if (retranscribe || !updated.props) {
+        setEditor(null);
+      } else {
+        setEditor({
+          jobId: updated.id,
+          settings,
+          lines,
+          baseline: draftSignature(settings, lines),
+        });
+      }
+      inform(
+        render
+          ? retranscribe
+            ? '已提交重新转录。'
+            : '已提交渲染，保留当前任务预览和设置；旧成片不会覆盖。'
+          : '修改已保存；点击渲染生成新成片。',
+      );
+    } catch (error) {
+      inform(error instanceof Error ? error.message : String(error), true);
+    } finally {
+      setBusy(null);
+    }
+  }
+  async function jobAction(job: Job, kind: 'cancel' | 'retry') {
+    if (lock) return;
+    if (editor?.jobId === job.id) {
+      if (!canLeave()) return;
+      setEditor(null);
+      setCaptionSnapshot(null);
+    }
+    setBusy('job');
+    setNotice(null);
+    try {
+      const updated = await api<Job>('/api/jobs/' + job.id + '/' + kind, {});
+      setJobs((old) => old.map((j) => (j.id === job.id ? updated : j)));
+    } catch (error) {
+      inform(String(error), true);
+    } finally {
+      setBusy(null);
+    }
+  }
+  async function modelAction(kind: 'download' | 'cancel', id: string) {
+    try {
+      await api('/api/models/' + kind, { id });
+      await refreshModels();
+    } catch (error) {
+      inform(String(error), true);
+    }
+  }
+  async function restoreOriginal() {
+    if (!editor || !editing?.sourceCaptions || lock) return;
+    if (!window.confirm('恢复原始分段会替换当前字幕草稿及文字校对，不会自动保存。继续吗？')) return;
+    setBusy('restore');
+    try {
+      const result = await api<{ lines: Caption[] }>(
+        '/api/jobs/' + editor.jobId + '/original-segments',
+        {},
+      );
+      patchLines(result.lines);
+      inform('原始模型分段已恢复到草稿。');
+    } catch (error) {
+      inform(String(error), true);
+    } finally {
+      setBusy(null);
+    }
+  }
+  async function openStudio() {
+    const popup = window.open('about:blank', 'audio-caption-remotion-studio');
+    setStudioBusy(true);
+    try {
+      const result = await api<{ url: string }>('/api/studio/open', { inputProps: previewProps });
+      setStudioUrl(result.url);
+      if (popup) popup.location.href = result.url;
+      inform('工作台已加载当前预览，工作台内修改不会自动回写任务。');
+    } catch (error) {
+      popup?.close();
+      inform(String(error), true);
+    } finally {
+      setStudioBusy(false);
+    }
+  }
+  function savePreset() {
+    try {
+      const settings = formSchema.parse(form),
+        name = presetName.trim();
+      if (!name) {
+        inform('请填写预设名称。', true);
+        return;
+      }
+      if (presets[name] && !window.confirm('已存在同名预设，要替换吗？')) return;
+      const updated = { ...presets, [name]: settings };
+      localStorage.setItem('acv-presets', JSON.stringify(updated));
+      setPresets(updated);
+      setPresetName('');
+      inform('预设已保存到当前浏览器。');
+    } catch (error) {
+      inform(String(error), true);
+    }
+  }
+  function cancelCaption() {
+    if (lock) return;
+    if (editor && captionSnapshot) patchLines(captionSnapshot);
+    setCaptionSnapshot(null);
+  }
+  const visibleJobs = [...jobs]
+    .reverse()
+    .filter(
+      (job) =>
+        matchesJobFilter(job, filter) &&
+        (!search.trim() ||
+          (job.name + ' ' + job.title).toLowerCase().includes(search.trim().toLowerCase())),
+    );
+  const activeCount = jobs.filter(isRunning).length,
+    reviewCount = jobs.filter((job) => matchesJobFilter(job, 'review')).length;
+  const taskRunning = Boolean(editing && isRunning(editing));
+  const renderLabel = taskRunning
+    ? '正在处理…'
+    : dirty
+      ? '保存并渲染'
+      : editing?.status === 'done'
+        ? '重新渲染'
+        : '渲染此任务';
+  return (
+    <div className="app-shell">
+      <header className="app-header">
+        <h1>音频字幕视频</h1>
+        <div className="header-status">
+          <span className={connected ? 'connected' : 'disconnected'}>
+            {connected ? '服务已连接' : '连接中…'}
+          </span>
+          <span>本地运行</span>
+        </div>
+      </header>
+      <main className="workspace">
+        <aside className="controls panel">
+          <div className="mode-header">
+            <div>
+              <h2>{editor ? '编辑任务' : '新批次'}</h2>
+              <span className="mode-state">
+                {editor
+                  ? taskRunning
+                    ? jobLabels[editing!.status]
+                    : dirty
+                      ? '未保存'
+                      : '已保存'
+                  : '共享制作设置'}
+              </span>
+            </div>
+            {editor && <p title={editing?.name}>{editing?.name}</p>}
+            {editor ? (
+              <button className="text-button" disabled={lock} onClick={newBatch}>
+                返回新批次{pendingFiles.length ? ' · ' + pendingFiles.length + ' 个音频待提交' : ''}
+              </button>
+            ) : (
+              selectedId && (
+                <button className="text-button" onClick={newBatch}>
+                  预览共享设置
+                </button>
+              )
+            )}
+          </div>
+          <div className="controls-scroll">
+            {!editor && (
+              <section className="import-section">
+                <div className="section-label">
+                  音频<span>{pendingFiles.length} 个待提交</span>
+                </div>
+                <div
+                  className={'dropzone' + (drag ? ' dragging' : '')}
+                  role="button"
+                  tabIndex={lock ? -1 : 0}
+                  aria-disabled={lock}
+                  onClick={() => !lock && audioInput.current?.click()}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter' && !lock) audioInput.current?.click();
+                  }}
+                  onDragOver={(event) => {
+                    event.preventDefault();
+                    setDrag(true);
+                  }}
+                  onDragLeave={() => setDrag(false)}
+                  onDrop={(event) => {
+                    event.preventDefault();
+                    setDrag(false);
+                    void upload(Array.from(event.dataTransfer.files));
+                  }}
+                >
+                  <strong>
+                    {busy === 'upload' ? '上传中… ' + progress + '%' : '选择音频或拖入文件'}
+                  </strong>
+                  <span>MP3 / WAV / M4A / MP4 / FLAC 等</span>
+                  {busy === 'upload' && <progress value={progress} max={100} />}
+                </div>
+                {pendingFiles.length > 0 && (
+                  <div className="pending-list">
+                    {pendingFiles.map((asset) => (
+                      <div className="pending-file" key={asset.id}>
+                        <div>
+                          <strong title={asset.name}>{asset.name}</strong>
+                          <span>{bytes(asset.bytes)}</span>
+                          <input
+                            aria-label={asset.name + '的标题'}
+                            disabled={lock}
+                            placeholder="独立标题（可选）"
+                            value={asset.title}
+                            onChange={(e) =>
+                              setPendingFiles((old) =>
+                                old.map((a) =>
+                                  a.id === asset.id ? { ...a, title: e.target.value } : a,
+                                ),
+                              )
+                            }
+                          />
+                        </div>
+                        <button
+                          disabled={lock}
+                          className="text-button"
+                          aria-label="从待提交列表移除"
+                          onClick={() =>
+                            setPendingFiles((old) => old.filter((a) => a.id !== asset.id))
+                          }
+                        >
+                          移除
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+            )}
+            <details className="preset-section">
+              <summary>预设</summary>
+              <label className="field">
+                载入预设
+                <select
+                  disabled={lock || taskRunning}
+                  aria-label="载入预设"
+                  value=""
+                  onChange={(e) => {
+                    if (!e.target.value) return;
+                    try {
+                      const settings = formSchema.parse(presets[e.target.value]);
+                      if (editor) setEditor((old) => (old ? { ...old, settings } : old));
+                      else setBatchSettings(settings);
+                    } catch (error) {
+                      inform(String(error), true);
+                    }
+                  }}
+                >
+                  <option value="">选择已保存预设</option>
+                  {Object.keys(presets).map((name) => (
+                    <option key={name} value={name}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <div className="preset-save">
+                <input
+                  aria-label="预设名称"
+                  value={presetName}
+                  placeholder="新预设名称"
+                  onChange={(e) => setPresetName(e.target.value)}
+                />
+                <button
+                  className="button small"
+                  disabled={lock || Boolean(formError)}
+                  onClick={savePreset}
+                >
+                  保存
+                </button>
+              </div>
+            </details>
+            <SettingsPanel
+              key={editor?.jobId ?? 'batch'}
+              settings={form}
+              patch={patch}
+              tab={tab}
+              setTab={setTab}
+              models={models}
+              backend={backend}
+              busy={lock || taskRunning}
+              onModel={(kind, id) => void modelAction(kind, id)}
+              onRefresh={() => void refreshBackend()}
+              titleInput={titleInput}
+              backgroundInput={backgroundInput}
+            />
+          </div>
+          <div className="actions-bar">
+            {formError && (
+              <p className="inline-error" role="alert">
+                {formError}（预览保留上次有效参数）
+              </p>
+            )}
+            {editor ? (
+              <>
+                {editing?.props && (
+                  <button
+                    className="button full"
+                    disabled={lock || !editable}
+                    onClick={() => setCaptionSnapshot(editor.lines.map((line) => ({ ...line })))}
+                  >
+                    校对字幕 · {editor.lines.length} 段
+                  </button>
+                )}
+                {captionError && (
+                  <p className="inline-error">字幕有无效内容或时间，请校对后保存。</p>
+                )}
+                {asrChanged && (
+                  <p className="help warning">转录参数已改变，请重新转录；不能直接渲染旧字幕。</p>
+                )}
+                <div className="action-row">
+                  <button
+                    className="button"
+                    disabled={
+                      lock ||
+                      !connected ||
+                      !editable ||
+                      !dirty ||
+                      Boolean(formError || captionError)
+                    }
+                    onClick={() => void saveTask()}
+                  >
+                    保存修改
+                  </button>
+                  <button
+                    className="button primary"
+                    disabled={renderDisabled}
+                    onClick={() => void saveTask(true)}
+                  >
+                    {busy === 'save' ? '处理中…' : renderLabel}
+                  </button>
+                </div>
+                <details className="rerun-options">
+                  <summary>重新转录</summary>
+                  <p className="help">会重新生成字幕；仅调整画面或校对文字无需重新转录。</p>
+                  {asrProblem && <p className="inline-error">{asrProblem}</p>}
+                  <button
+                    className="button full"
+                    disabled={lock || !connected || !editable || Boolean(formError || asrProblem)}
+                    onClick={() => void saveTask(true, true)}
+                  >
+                    重新转录此任务
+                  </button>
+                </details>
+              </>
+            ) : (
+              <>
+                <label className="checkbox">
+                  <input
+                    type="checkbox"
+                    checked={form.review}
+                    onChange={(e) => patch({ review: e.target.checked })}
+                  />
+                  转录后先校对
+                </label>
+                {asrProblem && (
+                  <p className="help warning">
+                    {asrProblem}
+                    <button className="text-button" onClick={() => setTab('asr')}>
+                      查看转录设置
+                    </button>
+                  </p>
+                )}
+                <button
+                  className="button primary full"
+                  disabled={
+                    lock || !connected || !pendingFiles.length || Boolean(formError || asrProblem)
+                  }
+                  onClick={() => void submit()}
+                >
+                  {busy === 'submit'
+                    ? '提交中…'
+                    : (form.review ? '开始转录' : '开始制作') +
+                      (pendingFiles.length ? ' · ' + pendingFiles.length + ' 个音频' : '')}
+                </button>
+              </>
+            )}
+          </div>
+        </aside>
+        <div className="main-column">
+          <section className="panel preview-panel">
+            <div className="panel-header">
+              <div>
+                <h2>预览</h2>
+                <span className="preview-kind">
+                  {editor ? '任务草稿' : selected?.props ? '任务保存版本' : '样式示例 · 非转录结果'}
+                </span>
+              </div>
+              <button
+                className="button small"
+                disabled={!connected || studioBusy || Boolean(formError || captionError)}
+                onClick={() => void openStudio()}
+              >
+                {studioBusy ? '启动中…' : 'Remotion 工作台'}
+              </button>
+            </div>
+            <VideoPreview inputProps={previewProps} />
+            <div className="preview-meta">
+              <span className="format-badge">
+                {previewProps.width} × {previewProps.height} · {previewProps.fps} fps
+                {selected?.props ? ' · ' + (previewProps.durationMs / 1000).toFixed(1) + ' 秒' : ''}
+              </span>
+              {studioUrl && (
+                <a className="text-button" href={studioUrl} target="_blank" rel="noreferrer">
+                  打开工作台 ↗
+                </a>
+              )}
+              <span>
+                {editor
+                  ? '保存并渲染后生成新文件，旧成片保留。'
+                  : selected?.props
+                    ? selected.name
+                    : '修改设置可实时预览。'}
+              </span>
+            </div>
+          </section>
+          <section className="panel queue-panel">
+            <div className="panel-header">
+              <div>
+                <h2>任务</h2>
+                <span className="muted">
+                  {jobs.length} 个 · {activeCount} 处理中 · {reviewCount} 待处理
+                </span>
+              </div>
+              <input
+                className="queue-search"
+                aria-label="搜索任务"
+                placeholder="搜索音频或标题"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+              />
+            </div>
+            <div className="queue-filters" role="tablist" aria-label="任务筛选">
+              {(
+                [
+                  ['all', '全部'],
+                  ['active', '处理中'],
+                  ['review', '待校对 / 渲染'],
+                  ['done', '已完成'],
+                  ['error', '失败 / 取消'],
+                ] as const
+              ).map(([key, label]) => (
+                <button
+                  key={key}
+                  role="tab"
+                  aria-selected={filter === key}
+                  className={filter === key ? 'selected' : ''}
+                  onClick={() => setFilter(key)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <div className="job-list">
+              {visibleJobs.length === 0 ? (
+                <div className="empty-state">
+                  {jobs.length ? '没有符合条件的任务。' : '上传音频并提交后，任务会显示在这里。'}
+                </div>
+              ) : (
+                visibleJobs.map((job) => (
+                  <article
+                    key={job.id}
+                    data-job-id={job.id}
+                    className={'job' + (selectedId === job.id ? ' focused' : '')}
+                  >
+                    <div className="job-info">
+                      <button
+                        disabled={lock}
+                        className="job-name"
+                        onClick={() => openJob(job)}
+                        title={job.name}
+                      >
+                        {job.name}
+                      </button>
+                      <div className="job-details">
+                        <span>{job.title || '无标题'}</span>
+                        <span>
+                          {job.props
+                            ? job.props.width +
+                              ' × ' +
+                              job.props.height +
+                              ' / ' +
+                              job.props.fps +
+                              'fps'
+                            : (job.backendUsed ?? job.settings.modelId)}
+                        </span>
+                      </div>
+                      {(job.notice || job.error) && (
+                        <details className={job.error ? 'job-error-details' : 'job-message'}>
+                          <summary>{job.error ? '查看失败原因' : '处理提示'}</summary>
+                          <p>{job.error ?? job.notice}</p>
+                        </details>
+                      )}
+                    </div>
+                    <div className="job-state">
+                      <span className={'status status-' + job.status}>{jobLabels[job.status]}</span>
+                      {isRunning(job) && (
+                        <div className="job-progress">
+                          <progress max={100} value={job.progress} />
+                          <small>{job.progress}%</small>
+                        </div>
+                      )}
+                    </div>
+                    <div className="job-actions">
+                      {canEditJob(job) ? (
+                        <button
+                          disabled={lock}
+                          className="button small"
+                          onClick={() => openJob(job, job.status === 'awaiting-review')}
+                        >
+                          {job.status === 'awaiting-review' ? '校对' : '编辑'}
+                        </button>
+                      ) : (
+                        <button
+                          disabled={lock}
+                          className="button small"
+                          onClick={() => void jobAction(job, 'cancel')}
+                        >
+                          取消
+                        </button>
+                      )}
+                      {['error', 'cancelled'].includes(job.status) && (
+                        <button
+                          disabled={lock}
+                          className="button small"
+                          onClick={() => void jobAction(job, 'retry')}
+                        >
+                          重试
+                        </button>
+                      )}
+                      {job.output && (
+                        <a className="button small" href={job.output} download>
+                          {job.outputStale ? '旧版 MP4' : 'MP4'}
+                        </a>
+                      )}
+                      {job.srt && (
+                        <a className="text-button" href={job.srt} download>
+                          SRT
+                        </a>
+                      )}
+                    </div>
+                  </article>
+                ))
+              )}
+            </div>
+          </section>
+        </div>
+      </main>
+      <input
+        ref={audioInput}
+        className="hidden"
+        type="file"
+        multiple
+        accept=".mp3,.wav,.m4a,.mp4,.aac,.flac,.ogg,.opus,.webm"
+        onChange={(e) => {
+          void upload(Array.from(e.target.files ?? []));
+          e.target.value = '';
+        }}
+      />
+      <input
+        ref={titleInput}
+        aria-label="标题图片文件"
+        className="hidden"
+        type="file"
+        accept=".png,.jpg,.jpeg,.webp"
+        onChange={(e) => {
+          void upload(Array.from(e.target.files ?? []), 'title');
+          e.target.value = '';
+        }}
+      />
+      <input
+        ref={backgroundInput}
+        aria-label="背景图片文件"
+        className="hidden"
+        type="file"
+        accept=".png,.jpg,.jpeg,.webp"
+        onChange={(e) => {
+          void upload(Array.from(e.target.files ?? []), 'background');
+          e.target.value = '';
+        }}
+      />
+      {notice && (
+        <div
+          className={'notification' + (notice.error ? ' error' : '')}
+          role={notice.error ? 'alert' : 'status'}
+        >
+          <span>{notice.text}</span>
+          <button aria-label="关闭提示" onClick={() => setNotice(null)}>
+            关闭
+          </button>
+        </div>
+      )}
+      {captionSnapshot && editor && editing?.props && (
+        <CaptionEditor
+          name={editing.name}
+          durationMs={editing.props.durationMs}
+          lines={editor.lines}
+          setLines={patchLines}
+          busy={lock}
+          error={captionError}
+          serverError={notice?.error ? notice.text : ''}
+          renderDisabled={renderDisabled}
+          onCancel={cancelCaption}
+          onDone={() => setCaptionSnapshot(null)}
+          onSave={() => void saveTask()}
+          onRender={() => void saveTask(true)}
+          onRestore={() => void restoreOriginal()}
+          hasOriginal={Boolean(editing.sourceCaptions)}
+        />
+      )}
+    </div>
+  );
+}

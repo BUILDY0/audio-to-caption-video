@@ -1,0 +1,192 @@
+import Fastify from 'fastify';
+import multipart from '@fastify/multipart';
+import fastifyStatic from '@fastify/static';
+import path from 'node:path';
+import { access } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import { z } from 'zod';
+import { ROOT, UPLOADS, OUT, initPaths } from './paths';
+import { loadAssets, saveUpload } from './assets';
+import { batchQueue } from './batch';
+import { studioManager } from './studio';
+import { modelManager } from './models/manager';
+import { gpuAdapter } from './asr/router';
+import { ensureDemo } from './demo';
+import { videoPropsSchema, formSchema } from '../src/schema';
+import { getWhisperExecutablePath } from './asr/whisper-cpp';
+import { WHISPER_HOME } from './paths';
+import { WHISPER_VERSION } from './asr/whisper-cpp';
+const idSchema = z.object({ id: z.string().min(1).max(100) });
+const batchSchema = z.object({
+  files: z
+    .array(z.object({ assetId: z.uuid(), title: z.string().max(200).optional() }))
+    .min(1)
+    .max(100),
+  settings: formSchema,
+});
+export async function buildApp() {
+  await initPaths();
+  await loadAssets();
+  await batchQueue.load();
+  await ensureDemo();
+  const app = Fastify({ logger: true, bodyLimit: 4 * 1024 * 1024 });
+  app.addHook('onRequest', async (req, reply) => {
+    const host = req.headers.host?.split(':')[0];
+    if (host && !['localhost', '127.0.0.1'].includes(host))
+      return reply.code(403).send({ error: '仅允许本机访问' });
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
+      const origin = req.headers.origin;
+      if (origin && !/^http:\/\/(localhost|127\.0\.0\.1):(5173|3001)$/.test(origin))
+        return reply.code(403).send({ error: '拒绝非本机页面请求' });
+    }
+    if (req.url.startsWith('/media/') || req.url.startsWith('/outputs/'))
+      reply.header('Access-Control-Allow-Origin', '*');
+  });
+  app.setErrorHandler((error, req, reply) => {
+    const e = error as Error & { statusCode?: number };
+    req.log.error(e);
+    return reply.code(e.statusCode ?? 400).send({ error: e.message });
+  });
+  await app.register(multipart, {
+    limits: { fileSize: 2 * 1024 * 1024 * 1024, files: 100, fields: 5 },
+  });
+  await app.register(fastifyStatic, {
+    root: UPLOADS,
+    prefix: '/media/',
+    decorateReply: true,
+    list: false,
+  });
+  await app.register(fastifyStatic, {
+    root: OUT,
+    prefix: '/outputs/',
+    decorateReply: false,
+    list: false,
+  });
+  await app.register(fastifyStatic, {
+    root: path.join(ROOT, 'public/fonts'),
+    prefix: '/fonts/',
+    decorateReply: false,
+    list: false,
+  });
+  app.addHook('onClose', async () => studioManager.stop());
+  app.post('/api/studio/open', async (req) =>
+    studioManager.open(z.object({ inputProps: z.unknown() }).parse(req.body).inputProps),
+  );
+  app.get('/api/health', async () => ({ ok: true, name: 'audio-caption-video', localOnly: true }));
+  app.get('/api/backends', async () => {
+    let engineInstalled = false;
+    try {
+      await access(getWhisperExecutablePath(WHISPER_HOME, WHISPER_VERSION));
+      engineInstalled = true;
+    } catch {}
+    const gpu = await gpuAdapter.probe();
+    return {
+      cpu: true,
+      cpuEngineInstalled: engineInstalled,
+      gpu: gpu.available,
+      reason: gpu.reason,
+    };
+  });
+  app.get('/api/models/list', async () => ({ models: await modelManager.list() }));
+  app.post('/api/models/list', async () => ({ models: await modelManager.list() }));
+  app.post('/api/models/download', async (req) => modelManager.start(idSchema.parse(req.body).id));
+  app.post('/api/models/cancel', async (req) => {
+    modelManager.cancel(idSchema.parse(req.body).id);
+    return { ok: true };
+  });
+  app.post('/api/upload', async (req) => {
+    const uploaded = [];
+    for await (const part of req.parts()) {
+      if (part.type === 'file') uploaded.push(await saveUpload(part));
+    }
+    if (!uploaded.length) throw new Error('没有收到文件');
+    return { assets: uploaded };
+  });
+  app.get('/api/batch', async () => ({ jobs: batchQueue.jobs }));
+  app.post('/api/batch', async (req) => ({ jobs: batchQueue.submit(batchSchema.parse(req.body)) }));
+  app.post('/api/transcribe', async (req) => {
+    const body = batchSchema.parse(req.body);
+    return { jobs: batchQueue.submit({ ...body, settings: { ...body.settings, review: true } }) };
+  });
+  app.post('/api/jobs/:id/approve', async (req) => {
+    const { id } = req.params as { id: string };
+    const { lines } = z.object({ lines: z.unknown() }).parse(req.body);
+    return batchQueue.approve(id, lines);
+  });
+  app.post('/api/jobs/:id/original-segments', async (req) =>
+    batchQueue.originalSegments((req.params as { id: string }).id),
+  );
+  app.post('/api/jobs/:id/edit', async (req) => {
+    const input = z
+      .object({
+        settings: z.unknown(),
+        lines: z.unknown().optional(),
+        render: z.boolean().optional(),
+        retranscribe: z.boolean().optional(),
+      })
+      .parse(req.body);
+    return batchQueue.edit((req.params as { id: string }).id, input);
+  });
+  app.post('/api/jobs/:id/cancel', async (req) =>
+    batchQueue.cancel((req.params as { id: string }).id),
+  );
+  app.post('/api/jobs/:id/retry', async (req) =>
+    batchQueue.retry((req.params as { id: string }).id),
+  );
+  app.post('/api/render', async (req) => {
+    const { id } = idSchema.parse(req.body);
+    const job = batchQueue.get(id);
+    if (job.status === 'awaiting-review') return batchQueue.approve(id, job.props!.lines);
+    return batchQueue.retry(id);
+  });
+  // Preview shares the exact same component and props via @remotion/player; no extra Studio process per request.
+  app.post('/api/preview', async (req) => {
+    const { id } = idSchema.parse(req.body);
+    const job = batchQueue.get(id);
+    if (!job.props) throw new Error('转录完成后才能预览真实字幕');
+    return { inputProps: videoPropsSchema.parse(job.props), compositionId: 'Audiogram' };
+  });
+  app.get('/api/batch/status', async (req, reply) => {
+    reply.hijack();
+    reply.raw.writeHead(200, {
+      'Content-Type': 'text/event-stream',
+      'Cache-Control': 'no-cache',
+      Connection: 'keep-alive',
+    });
+    const send = () => {
+      if (!reply.raw.destroyed)
+        reply.raw.write('data: ' + JSON.stringify({ jobs: batchQueue.jobs }) + '\n\n');
+    };
+    send();
+    batchQueue.on('change', send);
+    const heartbeat = setInterval(() => {
+      if (!reply.raw.destroyed) reply.raw.write(': keepalive\n\n');
+    }, 15000);
+    reply.raw.on('close', () => {
+      clearInterval(heartbeat);
+      batchQueue.off('change', send);
+    });
+  });
+  try {
+    await access(path.join(ROOT, 'dist/index.html'));
+    await app.register(fastifyStatic, {
+      root: path.join(ROOT, 'dist'),
+      prefix: '/',
+      decorateReply: false,
+    });
+  } catch {}
+  return app;
+}
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const app = await buildApp();
+  await app.listen({ port: 3001, host: '127.0.0.1' });
+  const stop = async () => {
+    for (const job of batchQueue.jobs)
+      if (['normalizing', 'transcribing', 'rendering'].includes(job.status))
+        batchQueue.cancel(job.id);
+    await app.close();
+    process.exit(0);
+  };
+  process.on('SIGTERM', stop);
+  process.on('SIGINT', stop);
+}

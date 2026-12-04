@@ -1,0 +1,40 @@
+# 当前架构
+
+## 单一契约
+
+FormSettings → ASR Adapter → Caption[] → VideoProps → Remotion Audiogram。
+
+src/schema.ts定义参数和默认值；前端、后端、预览和工作台共用。转录后保留模型原始segment文本和起止时间，不通过字符、词数或标点二次切句。元数据根据durationMs、fps、width、height计算；selectComposition和renderMedia使用同一份inputProps。
+
+## 分层
+
+| 模块             | 职责                                                    |
+| ---------------- | ------------------------------------------------------- |
+| src/             | composition、字幕中心定位、三段画面、字体等待和实际测宽 |
+| web/             | 新批次、Editor草稿、设置分组、校对、任务筛选与固定预览  |
+| server/asr/      | CPU/GPU适配、可用性探测、回退、GPU转录串行锁            |
+| server/models/   | 注册表、模型下载进度、完整性校验、ggml/CT2隔离          |
+| server/batch.ts  | 状态机、暂停校对、持久化、取消和重渲染                  |
+| server/render.ts | bundle复用、composition选择、MP4和静帧                  |
+| server/studio.ts | 本机工作台按需启动、当前props快照热更新                 |
+| scripts/         | 维护中的启动、自检、公开样本烟测/E2E和提交检查          |
+
+## 时间和画面
+
+ASR输入可以从speechStartSec裁剪，适配器在模型时间上加回偏移；成片仍使用完整音轨。sourceCaptions保留原模型片段，校对可以改文字/时间，但恢复原片段必须明确确认。模型segment不保证完整语法一句。
+
+默认1920×1080/30fps，支持横竖/方形及偶数自定义分辨率。标题图片＋标题、中部transcript、底部波形＋剩余时间；高亮行固定中央，上下文行数默认2/2，各0–6。字体由public/fonts本地加载，加载完成后再测宽和渲染；字号调整不改变模型分段。
+
+## 队列和草稿
+
+pending → normalizing → transcribing → awaiting-review → render-pending → rendering → done。保存编辑进入ready；错误/取消可重试。等待校对不占计算槽。重启把未完成计算标记中断，保留任务与字幕，不自动续跑。
+
+新批次和单任务草稿独立；未保存切换前确认。保存与渲染分离，模型/语言/后端/起点改变需要重新转录；处理中禁止编辑。输出用唯一文件名，旧片不覆盖。工作台载入当前预览，内部修改不自动写回队列。
+
+## 本地边界与迁移
+
+开发GUI5173、API/生产GUI3001、工作台3002。API和受管理工作台只监听127.0.0.1，API校验Host/Origin，不接受任意磁盘路径。
+
+运行数据.data、输出out、用户模型缓存和助手/个人目录均不提交。ROOT从模块路径计算，无原机器绝对路径。依赖版本与公共npm源锁定，字体和OFL许可随仓库。
+
+Windows CPU下载whisper.cpp1.7.6官方二进制，兼容Release/build/bin目录；显式tokensPerItem:0关闭包默认逐词拆分。CPU不需要Python/CUDA/系统ffmpeg，GPU可选。Linux源码安装需git/make/cmake/C++，GPU/长音频性能需目标环境另验。

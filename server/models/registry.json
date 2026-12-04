@@ -1,0 +1,128 @@
+{
+  "models": [
+    {
+      "id": "tiny",
+      "engine": "cpu",
+      "family": "whisper.cpp",
+      "file": "ggml-tiny.bin",
+      "bytes": 77691713,
+      "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin",
+      "cpuModelId": "tiny"
+    },
+    {
+      "id": "tiny.en",
+      "engine": "cpu",
+      "family": "whisper.cpp",
+      "file": "ggml-tiny.en.bin",
+      "bytes": 77704715,
+      "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.en.bin",
+      "cpuModelId": "tiny.en"
+    },
+    {
+      "id": "base",
+      "engine": "cpu",
+      "family": "whisper.cpp",
+      "file": "ggml-base.bin",
+      "bytes": 147951465,
+      "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin",
+      "cpuModelId": "base"
+    },
+    {
+      "id": "base.en",
+      "engine": "cpu",
+      "family": "whisper.cpp",
+      "file": "ggml-base.en.bin",
+      "bytes": 147964211,
+      "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin",
+      "cpuModelId": "base.en"
+    },
+    {
+      "id": "small",
+      "engine": "cpu",
+      "family": "whisper.cpp",
+      "file": "ggml-small.bin",
+      "bytes": 487601967,
+      "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin",
+      "cpuModelId": "small"
+    },
+    {
+      "id": "small.en",
+      "engine": "cpu",
+      "family": "whisper.cpp",
+      "file": "ggml-small.en.bin",
+      "bytes": 487614201,
+      "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.en.bin",
+      "cpuModelId": "small.en"
+    },
+    {
+      "id": "medium",
+      "engine": "cpu",
+      "family": "whisper.cpp",
+      "file": "ggml-medium.bin",
+      "bytes": 1533763059,
+      "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-medium.bin",
+      "cpuModelId": "medium"
+    },
+    {
+      "id": "medium.en",
+      "engine": "cpu",
+      "family": "whisper.cpp",
+      "file": "ggml-medium.en.bin",
+      "bytes": 1533774781,
+      "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-medium.en.bin",
+      "cpuModelId": "medium.en"
+    },
+    {
+      "id": "large-v1",
+      "engine": "cpu",
+      "family": "whisper.cpp",
+      "file": "ggml-large-v1.bin",
+      "bytes": 3094623691,
+      "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v1.bin",
+      "cpuModelId": "large-v1"
+    },
+    {
+      "id": "large-v2",
+      "engine": "cpu",
+      "family": "whisper.cpp",
+      "file": "ggml-large-v2.bin",
+      "bytes": 3094623691,
+      "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v2.bin",
+      "cpuModelId": "large-v2"
+    },
+    {
+      "id": "large-v3",
+      "engine": "cpu",
+      "family": "whisper.cpp",
+      "file": "ggml-large-v3.bin",
+      "bytes": 3095033483,
+      "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3.bin",
+      "cpuModelId": "large-v3"
+    },
+    {
+      "id": "large-v3-turbo",
+      "engine": "cpu",
+      "family": "whisper.cpp",
+      "file": "ggml-large-v3-turbo.bin",
+      "bytes": 1624555275,
+      "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo.bin",
+      "cpuModelId": "large-v3-turbo"
+    },
+    {
+      "id": "fw-large-v3-turbo",
+      "engine": "gpu",
+      "family": "ct2",
+      "repo": "deepdml/faster-whisper-large-v3-turbo-ct2",
+      "bytes": null,
+      "cpuModelId": "large-v3-turbo"
+    },
+    {
+      "id": "fw-small.en",
+      "engine": "gpu",
+      "family": "ct2",
+      "repo": "Systran/faster-whisper-small.en",
+      "bytes": null,
+      "cpuModelId": "small.en"
+    }
+  ]
+}

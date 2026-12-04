@@ -1,0 +1,139 @@
+# Audio to Caption Video
+
+本地音频 → 动效字幕视频工具。React + Vite GUI、Fastify API、Remotion 渲染；CPU 默认 whisper.cpp，GPU 可选 faster-whisper。默认输出 **1920×1080 / 30fps MP4 + SRT**，支持横竖屏、批量队列、字幕校对和独立任务编辑。
+
+## 1. 另一台 Windows：快速开发
+
+### 基础环境（只安装一次）
+
+推荐 **Windows 10/11 x64 + Node.js 22.23.4 + Git for Windows**。Node 22.13+ 或 Node 24 LTS 也满足要求；npm 随 Node 安装，推荐 npm 10+。
+
+- Git：git-scm.com 官方安装程序，或 winget install --id Git.Git -e。
+- Node：nodejs.org 官方 Node 22.x x64 MSI；也可用 nvm-windows 安装/切换22.23.4。
+- 安装后新开 PowerShell / Windows Terminal，确认 node --version、npm --version、git --version。
+
+### 克隆、安装、启动
+
+```powershell
+git clone https://github.com/BUILDY0/audio-to-caption-video.git
+cd audio-to-caption-video
+npm ci
+npm run doctor
+npm run check
+npm run dev
+```
+
+打开 \*\*<http://localhost:5173\*\*。npm> start 与 npm run dev 等价，同时启动 GUI 和 API；Ctrl+C 停止服务。修改 web/、src/ 文件热更新；修改 server/ 后重启 npm run dev。
+
+> 初次GUI启动 **不需要模型、Python、CUDA、系统 ffmpeg 或 C++ 编译器**。模型未下载时界面提示下载，不影响开发预览。锁文件使用公共 npm 源，无内网依赖。
+
+### 第一次真实出片
+
+1. 左侧「转录」选 CPU + **tiny.en**（约78MB），点击下载；只用于快速英文验证。正式播客可改 small.en 或 large-v3-turbo。
+2. 添加短英文音频，在「画面 / 字幕」设置标题、尺寸、字幕上下文行数；点击「开始转录」。
+3. 任务列表点击「校对」，检查文字/时间，选择「保存并渲染」。
+4. 下载 MP4 / SRT；项目 out/ 中也有结果，不进入Git。
+
+首次转录自动下载 **whisper.cpp 1.7.6 Windows CPU 二进制**；首次渲染自动下载 Remotion 的 Chrome Headless Shell。模型和引擎下载需要网络；缓存完成后可离线处理。字体已提交在 public/fonts，不访问在线字体服务。
+
+## 2. 日常命令与端口
+
+| 命令                       | 作用                                          |
+| ------------------------ | ------------------------------------------- |
+| npm ci                   | 按lockfile安装；换机器或拉取依赖变更后使用                   |
+| npm run dev / npm start  | 开发GUI 5173 + API 3001                       |
+| npm run doctor           | 检查Node、依赖、本地字体和端口，不删除文件                     |
+| npm run check            | 类型检查 + 单元测试，无需模型或GPU                        |
+| npm run build            | 类型检查 + GUI生产构建                              |
+| npm run server           | API + 已构建GUI，访问 **<http://localhost:3001>** |
+| npm run smoke            | 服务运行时执行：公开样本、CPU三任务、校对及视频解码                 |
+| npm run test:e2e         | 3001生产GUI完整交互回归；会创建测试任务和输出                  |
+| npm run check:repository | 提交前检查已跟踪/暂存文件，拦截个人数据、凭据和大文件                 |
+
+**只想使用，不需要热更新：**
+
+```powershell
+npm ci
+npm run build
+npm run server
+# 打开 http://localhost:3001
+```
+
+真实回归：先运行 npm run smoke 下载 tiny.en；再在 npm run build + npm run server 已启动时执行 npm run test:e2e。测试样本由脚本从官方公开源获取，不需要个人音频。
+
+端口：**5173开发GUI、3001 API/生产GUI、3002按需工作台**。不要同时启动两份API；端口占用先看 npm run doctor。
+
+## 3. GPU 是可选项
+
+先跑通CPU，再按 [GPU说明](docs/SETUP-GPU.md) 安装 Python、NVIDIA 驱动、CUDA12 cuBLAS 与 cuDNN9。
+
+- CPU不依赖Python或PyTorch；GPU检测用CTranslate2，不需要PyTorch。
+- 用 ACV_PYTHON 指向虚拟环境Python，无需激活脚本或调整全局执行策略。
+- auto 优先GPU，失败回退到已下载的对应CPU模型；强制gpu失败明确报错。
+- GPU只加速ASR，不加速浏览器画面。显存、倍率和识别质量需目标机器实测。
+
+## 4. 字幕、字体与GUI
+
+- 模型原始 segment 与起止时间原样传递，**不按词数/标点/字符比例二次分段**；segment不保证恰好是一完整语法句子。
+- 高亮行固定居中；已播/未播行数各0–6，默认2/2。长片段只视觉缩放，时间不变。
+- 顶部标题图＋标题、中部字幕、底部波形＋纯数字剩余时长；背景满画布，图片圆角，无水印。
+- 本地 Source Sans3 标题/字幕、Noto Sans SC中文回退、IBM Plex Mono数字，字体OFL许可证随包。
+- 英文可用.en模型；中文、西班牙语、意大利语、法语应选多语言模型。
+- 新批次和任务草稿独立；保存/渲染分离，旧成片不覆盖；ASR参数改变需重新转录。
+- 「Remotion 工作台」按需启动3002并加载当前预览；**工作台修改不自动写回队列任务**。
+
+## 5. 忽略名单与个人数据
+
+.gitignore 排除：
+
+- node_modules/、dist/、coverage/、工具缓存和日志；
+- .data/ 上传的音频/图片/字幕、任务数据库、工作台草稿；out/ 成片/报告/截图；
+- .workbuddy/、个人助手状态、IDE配置、Python虚拟环境、环境变量和私钥；
+- 本地历史验收 docs/VALIDATION.md 和一次性 scripts/check-* 诊断；
+- 音视频、SRT、模型二进制/权重。
+
+提交范围：源码、维护中的测试/脚本、当前文档、lockfile、公开且有许可证的字体。**忽略不等于删除**，本地个人资料/历史任务/成片仍保留。
+
+模型缓存默认在 **%USERPROFILE%/.cache/audio-caption-tool/**，不进Git；新机器重新下载即可。不要把旧机器 .data/、.workbuddy/ 或个人音频复制进提交。浏览器预设在localStorage，不自动跨设备同步。
+
+## 6. 常见问题
+
+| 问题                   | 处理                                                        |
+| -------------------- | --------------------------------------------------------- |
+| PowerShell禁止 npm.ps1 | 用 npm.cmd ci / npm.cmd run dev，或cmd终端；无需放宽全局策略            |
+| npm ci 网络失败          | 确认公共 registry.npmjs.org 可访问；不要提交带token的.npmrc             |
+| 模型/Chrome下载失败        | 确认 Hugging Face、GitHub release、Remotion下载源可达；首次下载独立于npm安装 |
+| 页面空白                 | 看终端/API状态，npm run doctor；用生产GUI3001验证；开发/api/代理不拦截api.ts  |
+| 防护软件阻止开发缓存清理         | 不绕过防护；新克隆目录重装或使用生产模式，不必删除个人目录                             |
+| 字体缺失                 | 确认克隆含 public/fonts；doctor 会核验SHA256，不需要Git LFS            |
+| GPU不可用               | 选CPU继续；按GPU文档检查DLL与Python环境                               |
+
+## 7. 结构与提交前检查
+
+```text
+src/           # schema、Remotion composition、字体、字幕与视觉
+web/           # React GUI、批次/任务草稿、校对和设置分组
+server/        # Fastify、ASR、模型管理、队列与渲染
+public/fonts/  # 公开字体、OFL、SHA256清单
+scripts/       # 启动、自检、可复用烟测/E2E与提交检查
+tests/         # 不需ASR模型的单元回归
+docs/          # 当前架构、GPU、贡献指南
+```
+
+
+
+```powershell
+git pull --ff-only
+npm ci
+npm run check
+npm run build
+git add .
+npm run check:repository
+git diff --cached --stat
+git commit -m "Describe changes"
+git push
+```
+
+源码沿用目标仓库 [MIT许可证](LICENSE)。字体有各自OFL许可证；Remotion商业使用许可以官方政策为准，MIT不替代依赖许可。
+
+更多：[架构](docs/design.md) · [GPU搭建](docs/SETUP-GPU.md) · [贡献](docs/CONTRIBUTING.md)。

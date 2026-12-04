@@ -1,0 +1,28 @@
+{
+  "fonts": [
+    {
+      "family": "Source Sans 3",
+      "file": "source-sans-3-variable.ttf",
+      "bytes": 646340,
+      "sha256": "042fe2cc0b933e328410d7acbd0aa6a1873dca5aef81875f4bc214b08825c7b9",
+      "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/sourcesans3/SourceSans3%5Bwght%5D.ttf",
+      "license": "sourcesans3-OFL.txt"
+    },
+    {
+      "family": "Noto Sans SC",
+      "file": "noto-sans-sc-variable.ttf",
+      "bytes": 17772300,
+      "sha256": "a3041811a78c361b1de50f953c805e0244951c21c5bd412f7232ef0d899af0da",
+      "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/notosanssc/NotoSansSC%5Bwght%5D.ttf",
+      "license": "notosanssc-OFL.txt"
+    },
+    {
+      "family": "IBM Plex Mono",
+      "file": "ibm-plex-mono-medium.ttf",
+      "bytes": 136704,
+      "sha256": "a9b4c49bb299e05b5f6c481e7fb5e78943d2793249a0c8874ab574a2d1ea6755",
+      "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/ibmplexmono/IBMPlexMono-Medium.ttf",
+      "license": "ibmplexmono-OFL.txt"
+    }
+  ]
+}

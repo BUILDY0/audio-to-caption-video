@@ -1,0 +1,74 @@
+# Dependencies, builds and tool caches
+/node_modules/
+/dist/
+/coverage/
+/.vite/
+/.cache/
+/.remotion/
+*.tsbuildinfo
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+*.log
+
+# Local audio, captions, images, task database and generated output
+/.data/
+/out/
+/uploads/
+/output/
+/models/
+*.mp3
+*.wav
+*.m4a
+*.mp4
+*.srt
+*.aac
+*.flac
+*.ogg
+*.opus
+*.webm
+ggml-*.bin
+*.safetensors
+
+# Personal assistant state / IDE / operating system settings (never delete .workbuddy)
+/.workbuddy/
+/.claude/
+/.agents/
+/.idea/
+/.vscode/
+.DS_Store
+Thumbs.db
+Desktop.ini
+*.swp
+*.swo
+*~
+
+# Local credentials and Python environments
+.env
+.env.*
+!.env.example
+.npmrc.local
+*.pem
+*.key
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+
+# Historical local reports: contain original-machine paths/task details
+/docs/VALIDATION.md
+
+# Only maintained portable scripts are published; ad-hoc local checks stay local
+/scripts/*
+!/scripts/start.ts
+!/scripts/doctor.mjs
+!/scripts/smoke.ts
+!/scripts/smoke-utils.ts
+!/scripts/verify.ts
+!/scripts/e2e.ts
+!/scripts/download-fonts.mjs
+!/scripts/studio-loopback.cjs
+!/scripts/check-repository.mjs
+
+# CLI installer transient archive
+/whisper-bin-x64.zip

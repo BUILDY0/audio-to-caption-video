@@ -1,0 +1,7 @@
+* text=auto eol=lf
+*.ttf -text
+*.woff2 -text
+*.png -text
+*.jpg -text
+*.jpeg -text
+*.webp -text
