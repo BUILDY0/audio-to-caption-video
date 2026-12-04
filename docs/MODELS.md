@@ -14,7 +14,7 @@
 | 并发 | 任务并发 1–2（默认 1，队列上限 2） | `gpuGate` 全局串行，任务并发设为 2 也不会同时加载两个模型 |
 | 语言 | `.en` 仅英语，其余为多语言 | 同上，`fw-distil-large-v3.5.en` 仅英语 |
 | 分段 | 保留模型原始 segment 与时间，不二次切句 | 同上；显式开启时间戳 token 切句以贴近 CPU 粒度，VAD 仍会过滤静音；批处理偶发的段间时间回退只在适配器收敛非法边界（不改文本、不切句），分段与 CPU 不保证一致 |
-| 渲染 | Remotion Chrome Headless Shell，渲染线程 1–8（默认 2） | GPU 只加速 ASR，不加速浏览器画面 |
+| 渲染 | Remotion Chrome Headless Shell，渲染线程 1–8（默认按 CPU 核数自动，上限 8） | GPU 只加速 ASR，不加速浏览器画面 |
 
 ## CPU 模型（whisper.cpp / ggml）
 
@@ -66,8 +66,8 @@
 
 ### 通用与渲染
 
-- `src/schema.ts` 默认 `jobConcurrency=1`、`renderConcurrency=2`；性能问题先把任务并发调到 1、渲染线程调到 1–2。等待校对不占计算槽。
-- 渲染由 Remotion 浏览器完成，耗时取决于分辨率、帧率、音频时长与渲染线程；GPU 不参与。首次渲染另需下载 Chrome Headless Shell。
+- `src/schema.ts` 默认 `jobConcurrency=1`、`renderConcurrency` 按 `round(min(8, max(1, 可用核数/2)))` 自动取值（与 Remotion 默认一致）；性能问题先把任务并发调到 1、渲染线程调到 1–2。等待校对不占计算槽。
+- 渲染由 Remotion 浏览器完成，耗时取决于分辨率、帧率、音频时长与渲染线程；GPU 不参与。首次渲染另需下载 Chrome Headless Shell。`server/render.ts` 每次渲染复用同一个 Chrome 实例给 `selectComposition` 与 `renderMedia` / `renderStill`，编码参数集中在 `ENCODING`（`x264Preset=faster`、`jpegQuality=80`）；改值须用同一段音频实测耗时与体积。
 - 缓存位于项目内 `.cache/`（不进 Git、不占系统盘）；`HF_HOME` 由 `server/asr/gpu_bridge.py` 默认指向项目内，若手动设置 `HF_HOME` / `HF_HUB_CACHE` 等环境变量则以其为准，可能落在系统盘。首次下载须可访问 Hugging Face、GitHub release 与 Remotion 下载源，缓存完成后可离线处理。
 - 强制 `cpu` 只走 whisper.cpp；强制 `gpu` 环境或模型不可用时明确报错；`auto` 回退必须已下载上表对应的 ggml 模型。
 

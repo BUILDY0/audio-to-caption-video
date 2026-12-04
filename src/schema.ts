@@ -46,6 +46,12 @@ export const videoPropsSchema = z.object({
   mode: z.literal('B-cumulative').default('B-cumulative'),
 });
 export type VideoProps = z.infer<typeof videoPropsSchema>;
+// Mirrors @remotion/renderer's own default: round(min(8, max(1, cores / 2))).
+// Callers supply the core count: navigator.hardwareConcurrency in the browser,
+// os.availableParallelism() on the server.
+export const defaultRenderConcurrency = (cores: number) =>
+  Math.round(Math.min(8, Math.max(1, cores / 2)));
+const browserCores = typeof navigator !== 'undefined' ? navigator.hardwareConcurrency || 4 : 4;
 export const formSchema = videoPropsSchema
   .omit({ audioSrc: true, durationMs: true, lines: true })
   .extend({
@@ -58,7 +64,12 @@ export const formSchema = videoPropsSchema
     speechStartSec: z.number().finite().nonnegative().default(0),
     review: z.boolean().default(true),
     jobConcurrency: z.number().int().min(1).max(2).default(1),
-    renderConcurrency: z.number().int().min(1).max(8).default(2),
+    renderConcurrency: z
+      .number()
+      .int()
+      .min(1)
+      .max(8)
+      .default(defaultRenderConcurrency(browserCores)),
   });
 export type FormSettings = z.infer<typeof formSchema>;
 export const defaultForm = formSchema.parse({});

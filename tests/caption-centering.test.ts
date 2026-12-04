@@ -1,4 +1,8 @@
-import { getCaptionWindow } from '../src/caption-utils';
+import {
+  CAPTION_SLIDE_MS,
+  getCaptionTransition,
+  getCaptionWindow,
+} from '../src/caption-utils';
 import { formSchema } from '../src/schema';
 import { getCaptionGeometry } from '../src/layout';
 describe('高亮行固定中轴与上下文计数', () => {
@@ -28,5 +32,51 @@ describe('高亮行固定中轴与上下文计数', () => {
     expect(getCaptionWindow(lines, 3500, 0, 0).map((l) => l.role)).toEqual(['current']);
     const geometry = getCaptionGeometry(536.5, 1, 6, 3);
     expect(geometry.rowHeight / 2 + 6 * geometry.step).toBeLessThanOrEqual(536.5 / 2 + 0.01);
+  });
+});
+
+describe('行切换滑动进度', () => {
+  const lines = [
+    { text: 'A', startMs: 100, endMs: 900 },
+    { text: 'B', startMs: 1000, endMs: 1800 },
+    { text: 'C', startMs: 2000, endMs: 2800 },
+  ];
+  it('切换瞬间仍在旧位置，滑动时长后归位', () => {
+    expect(getCaptionTransition(lines, 0)).toEqual({
+      fromIndex: -1,
+      toIndex: -1,
+      progress: 1,
+    });
+    expect(getCaptionTransition(lines, 100)).toEqual({
+      fromIndex: -1,
+      toIndex: 0,
+      progress: 0,
+    });
+    expect(getCaptionTransition(lines, 1000)).toEqual({
+      fromIndex: 0,
+      toIndex: 1,
+      progress: 0,
+    });
+    expect(getCaptionTransition(lines, 1000 + CAPTION_SLIDE_MS / 2).progress).toBeCloseTo(0.5);
+    expect(getCaptionTransition(lines, 1000 + CAPTION_SLIDE_MS).progress).toBe(1);
+  });
+  it('间隙期保持静止，末行结束后中心空位也滑动', () => {
+    expect(getCaptionTransition(lines, 950).progress).toBe(1);
+    expect(getCaptionTransition(lines, 2800)).toEqual({
+      fromIndex: 2,
+      toIndex: -1,
+      progress: 0,
+    });
+    expect(getCaptionTransition(lines, 2800 + CAPTION_SLIDE_MS).progress).toBe(1);
+  });
+  it('短句缩短滑动，不与下一次切换重叠', () => {
+    const short = [
+      { text: 'A', startMs: 0, endMs: 200 },
+      { text: 'B', startMs: 250, endMs: 500 },
+      { text: 'C', startMs: 550, endMs: 800 },
+    ];
+    expect(getCaptionTransition(short, 249).progress).toBeGreaterThan(0.95);
+    expect(getCaptionTransition(short, 250).progress).toBe(0);
+    expect(getCaptionTransition(short, 549).progress).toBeGreaterThan(0.99);
   });
 });

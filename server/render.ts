@@ -1,8 +1,26 @@
 import path from 'node:path';
+import { availableParallelism } from 'node:os';
 import { bundle } from '@remotion/bundler';
-import { selectComposition, renderMedia, makeCancelSignal, renderStill } from '@remotion/renderer';
+import {
+  selectComposition,
+  renderMedia,
+  makeCancelSignal,
+  renderStill,
+  openBrowser,
+  type HeadlessBrowser,
+} from '@remotion/renderer';
 import { ROOT } from './paths';
-import { videoPropsSchema, type VideoProps } from '../src/schema';
+import {
+  defaultRenderConcurrency,
+  videoPropsSchema,
+  type VideoProps,
+} from '../src/schema';
+
+// x264 defaults to "medium"; "faster" cuts encoder CPU for mostly static caption
+// frames at the cost of a larger file. JPEG stays at the renderer default (80)
+// so subtitle edges do not soften. Measure time/size on the same audio before tuning.
+const ENCODING = { x264Preset: 'faster', jpegQuality: 80 } as const;
+
 let bundlePromise: Promise<string> | undefined;
 export function getBundle() {
   if (!bundlePromise)
@@ -16,6 +34,17 @@ export function getBundle() {
     });
   return bundlePromise;
 }
+
+// Remotion only closes pages of a passed-in browser; we own the browser lifecycle.
+async function withBrowser<T>(render: (browser: HeadlessBrowser) => Promise<T>) {
+  const browser = await openBrowser('chrome', { logLevel: 'error' });
+  try {
+    return await render(browser);
+  } finally {
+    await browser.close({ silent: true }).catch(() => {});
+  }
+}
+
 export async function renderVideo(
   rawProps: VideoProps,
   output: string,
@@ -28,29 +57,34 @@ export async function renderVideo(
   const inputProps = videoPropsSchema.parse(rawProps);
   const serveUrl = await getBundle();
   options.signal?.throwIfAborted();
-  const composition = await selectComposition({
-    serveUrl,
-    id: 'Audiogram',
-    inputProps,
-    timeoutInMilliseconds: 120000,
-  });
   const { cancel, cancelSignal } = makeCancelSignal();
   const onAbort = () => cancel();
   options.signal?.addEventListener('abort', onAbort, { once: true });
   if (options.signal?.aborted) cancel();
   try {
-    await renderMedia({
-      composition,
-      serveUrl,
-      inputProps,
-      codec: 'h264',
-      audioCodec: 'aac',
-      outputLocation: output,
-      concurrency: options.concurrency ?? 2,
-      cancelSignal,
-      timeoutInMilliseconds: 120000,
-      onProgress: ({ progress }) => options.onProgress?.(progress),
-      overwrite: false,
+    await withBrowser(async (browser) => {
+      const composition = await selectComposition({
+        serveUrl,
+        id: 'Audiogram',
+        inputProps,
+        timeoutInMilliseconds: 120000,
+        puppeteerInstance: browser,
+      });
+      await renderMedia({
+        composition,
+        serveUrl,
+        inputProps,
+        codec: 'h264',
+        audioCodec: 'aac',
+        outputLocation: output,
+        concurrency: options.concurrency ?? defaultRenderConcurrency(availableParallelism()),
+        cancelSignal,
+        timeoutInMilliseconds: 120000,
+        onProgress: ({ progress }) => options.onProgress?.(progress),
+        overwrite: false,
+        puppeteerInstance: browser,
+        ...ENCODING,
+      });
     });
   } finally {
     options.signal?.removeEventListener('abort', onAbort);
@@ -59,19 +93,23 @@ export async function renderVideo(
 export async function renderPreview(props: VideoProps, output: string, frame = 0) {
   const inputProps = videoPropsSchema.parse(props);
   const serveUrl = await getBundle();
-  const composition = await selectComposition({
-    serveUrl,
-    id: 'Audiogram',
-    inputProps,
-    timeoutInMilliseconds: 120000,
-  });
-  await renderStill({
-    composition,
-    serveUrl,
-    inputProps,
-    output,
-    frame,
-    imageFormat: 'png',
-    timeoutInMilliseconds: 120000,
+  await withBrowser(async (browser) => {
+    const composition = await selectComposition({
+      serveUrl,
+      id: 'Audiogram',
+      inputProps,
+      timeoutInMilliseconds: 120000,
+      puppeteerInstance: browser,
+    });
+    await renderStill({
+      composition,
+      serveUrl,
+      inputProps,
+      output,
+      frame,
+      imageFormat: 'png',
+      timeoutInMilliseconds: 120000,
+      puppeteerInstance: browser,
+    });
   });
 }

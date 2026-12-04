@@ -483,7 +483,7 @@ export function SettingsPanel({
                     value={s.renderConcurrency}
                     onChange={(e) => patch({ renderConcurrency: Number(e.target.value) })}
                   >
-                    {[1, 2, 4, 8].map((n) => (
+                    {Array.from({ length: 8 }, (_, i) => i + 1).map((n) => (
                       <option key={n} value={n}>
                         {n}
                       </option>
