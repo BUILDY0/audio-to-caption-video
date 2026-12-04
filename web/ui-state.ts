@@ -83,7 +83,9 @@ export function backendModel(
   const corresponding =
     backend === 'cpu'
       ? selected?.cpuModelId
-      : models.find((m) => m.engine === 'gpu' && m.cpuModelId === selected?.id)?.id;
+      : (models.find((m) => m.engine === 'gpu' && m.cpuModelId === selected?.id && m.installed)
+          ?.id ??
+        models.find((m) => m.engine === 'gpu' && m.cpuModelId === selected?.id)?.id);
   return (
     models.find((m) => m.id === corresponding)?.id ??
     models.find((m) => m.engine === desired && m.installed)?.id ??

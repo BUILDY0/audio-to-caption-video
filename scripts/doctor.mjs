@@ -1,6 +1,6 @@
 import { access, readFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
-import os from 'node:os';
 import net from 'node:net';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -50,7 +50,7 @@ for (const port of [5173, 3001, 3002]) {
   });
   report(free ? 'OK' : 'WARN', '端口 ' + port + (free ? '可用' : '已占用（若已启动本项目可忽略）'));
 }
-const cache = path.join(os.homedir(), '.cache', 'audio-caption-tool');
+const cache = path.join(root, '.cache', 'audio-caption-tool');
 report('INFO', '模型缓存 ' + cache);
 try {
   await access(
@@ -70,8 +70,15 @@ if (process.platform === 'linux')
     report(result.status === 0 ? 'OK' : 'WARN', 'Linux CPU源码构建工具 ' + tool);
   }
 if (process.argv.includes('--gpu')) {
+  const venvPython = path.join(
+    root,
+    '.venv',
+    process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python',
+  );
+  const python = process.env.ACV_PYTHON ?? (existsSync(venvPython) ? venvPython : 'python');
+  report('INFO', 'GPU Python ' + python);
   const result = spawnSync(
-    process.env.ACV_PYTHON ?? 'python',
+    python,
     [path.join(root, 'server/asr/gpu_bridge.py'), 'probe'],
     { encoding: 'utf8', windowsHide: true, timeout: 20000 },
   );

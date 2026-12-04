@@ -62,4 +62,20 @@ describe('后端路由（注入模拟可用性）', () => {
       '请先下载',
     );
   });
+  it('多个CT2模型共享CPU回退时强制GPU尊重选中模型', async () => {
+    const result = await selectAdapter(
+      { ...req, backend: 'gpu', modelId: 'fw-distil-large-v3.5.en' },
+      services(true, ['large-v3', 'fw-large-v3', 'fw-distil-large-v3.5.en']),
+    );
+    expect(result.adapter.id).toBe('faster-whisper');
+    expect(result.modelId).toBe('fw-distil-large-v3.5.en');
+  });
+  it('auto优先使用已安装的对应CT2模型', async () => {
+    const result = await selectAdapter(
+      { ...req, backend: 'auto', modelId: 'large-v3' },
+      services(true, ['large-v3', 'fw-large-v3']),
+    );
+    expect(result.adapter.id).toBe('faster-whisper');
+    expect(result.modelId).toBe('fw-large-v3');
+  });
 });

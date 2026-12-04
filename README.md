@@ -65,10 +65,10 @@ npm run server
 
 ## 3. GPU 是可选项
 
-先跑通CPU，再按 [GPU说明](docs/SETUP-GPU.md) 安装 Python、NVIDIA 驱动、CUDA12 cuBLAS 与 cuDNN9。
+先跑通CPU，再按 [GPU说明](docs/SETUP-GPU.md) 安装 Python、NVIDIA 驱动、CUDA12 cuBLAS 与 cuDNN9。CPU / GPU 各模型的特点、速度档位与硬件、显存要求见 [模型与性能](docs/MODELS.md)。
 
 - CPU不依赖Python或PyTorch；GPU检测用CTranslate2，不需要PyTorch。
-- 用 ACV_PYTHON 指向虚拟环境Python，无需激活脚本或调整全局执行策略。
+- 项目内 `.venv` 会被自动使用，无需激活虚拟环境或设置环境变量；仅当改用项目外的 Python 时才用 `ACV_PYTHON` 指定路径。
 - auto 优先GPU，失败回退到已下载的对应CPU模型；强制gpu失败明确报错。
 - GPU只加速ASR，不加速浏览器画面。显存、倍率和识别质量需目标机器实测。
 
@@ -94,7 +94,7 @@ npm run server
 
 提交范围：源码、维护中的测试/脚本、当前文档、lockfile、公开且有许可证的字体。**忽略不等于删除**，本地个人资料/历史任务/成片仍保留。
 
-模型缓存默认在 **%USERPROFILE%/.cache/audio-caption-tool/**，不进Git；新机器重新下载即可。不要把旧机器 .data/、.workbuddy/ 或个人音频复制进提交。浏览器预设在localStorage，不自动跨设备同步。
+模型缓存默认在项目内 **.cache/audio-caption-tool/**（ggml、CT2 模型与 whisper.cpp 引擎），Hugging Face 下载缓存在 **.cache/huggingface/**；两者都被 `.gitignore` 的 `/.cache/` 规则排除，不进 Git，也不占用 C 盘；新机器重新下载即可。不要把旧机器 .data/、.workbuddy/ 或个人音频复制进提交。浏览器预设在localStorage，不自动跨设备同步。
 
 ## 6. 常见问题
 
@@ -117,7 +117,7 @@ server/        # Fastify、ASR、模型管理、队列与渲染
 public/fonts/  # 公开字体、OFL、SHA256清单
 scripts/       # 启动、自检、可复用烟测/E2E与提交检查
 tests/         # 不需ASR模型的单元回归
-docs/          # 当前架构、GPU、贡献指南
+docs/          # 当前架构、CPU/GPU搭建、模型与性能、贡献指南
 ```
 
 
@@ -136,4 +136,4 @@ git push
 
 源码沿用目标仓库 [MIT许可证](LICENSE)。字体有各自OFL许可证；Remotion商业使用许可以官方政策为准，MIT不替代依赖许可。
 
-更多：[架构](docs/design.md) · [GPU搭建](docs/SETUP-GPU.md) · [贡献](docs/CONTRIBUTING.md)。
+更多：[架构](docs/design.md) · [模型与性能](docs/MODELS.md) · [CPU环境](docs/SETUP-CPU.md) · [GPU搭建](docs/SETUP-GPU.md) · [贡献](docs/CONTRIBUTING.md)。

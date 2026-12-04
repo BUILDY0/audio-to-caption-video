@@ -1,6 +1,6 @@
 # CPU 环境
 
-Windows基础安装和开发流程只在 [README](../README.md#1-另一台-windows快速开发) 维护，避免重复说明不一致。
+Windows基础安装和开发流程只在 [README](../README.md#1-另一台-windows快速开发) 维护，避免重复说明不一致。模型清单、特点、速度档位与性能要求统一在 [模型与性能](MODELS.md) 维护，本页只写安装、缓存与排错。
 
 ## 首次依赖
 
@@ -11,7 +11,7 @@ Windows基础安装和开发流程只在 [README](../README.md#1-另一台-windo
 
 ## 缓存与数据
 
-用户主目录.cache/audio-caption-tool/下分别保存whisper-cpp模型、whisper.cpp引擎、ct2模型。另一台电脑可重新下载；不要提交到仓库。
+项目根 .cache/audio-caption-tool/ 下分别保存whisper-cpp模型、whisper.cpp引擎、ct2模型，Hugging Face下载缓存在 .cache/huggingface/；均被 /.cache/ 忽略，不占系统盘，另一台电脑可重新下载；不要提交到仓库。
 
 项目.data保存上传与任务，out保存成片，都是忽略目录。字体在public/fonts是公开程序资源，必须随源码克隆。
 
@@ -21,4 +21,4 @@ Linux通过源码安装whisper.cpp，需git、make、cmake与C++编译工具链�
 
 ## 排错
 
-模型必须安装且与后端兼容；.en只用于英语。时间戳直接使用模型分段，长段显示缩小字号，不重新估算时间。性能问题先把任务并发/渲染线程调至1–2；长音频与大模型性能需实测。
+模型必须安装且与后端兼容；.en只用于英语。时间戳直接使用模型分段，长段显示缩小字号，不重新估算时间。性能问题先把任务并发/渲染线程调至1–2；长音频与大模型按 [速度实测](MODELS.md#速度实测) 在目标机验证。

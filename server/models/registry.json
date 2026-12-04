@@ -123,6 +123,22 @@
       "repo": "Systran/faster-whisper-small.en",
       "bytes": 486098798,
       "cpuModelId": "small.en"
+    },
+    {
+      "id": "fw-large-v3",
+      "engine": "gpu",
+      "family": "ct2",
+      "repo": "Systran/faster-whisper-large-v3",
+      "bytes": 3090835702,
+      "cpuModelId": "large-v3"
+    },
+    {
+      "id": "fw-distil-large-v3.5.en",
+      "engine": "gpu",
+      "family": "ct2",
+      "repo": "distil-whisper/distil-large-v3.5-ct2",
+      "bytes": 1516479656,
+      "cpuModelId": "large-v3"
     }
   ]
 }

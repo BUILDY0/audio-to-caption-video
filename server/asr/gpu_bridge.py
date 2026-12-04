@@ -13,6 +13,8 @@ import time
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
 DLL_HANDLES = []
+# Keep Hugging Face's download cache inside the project, not on the user's C: drive.
+os.environ.setdefault("HF_HOME", str(Path(__file__).resolve().parents[2] / ".cache" / "huggingface"))
 
 def emit(value):
     print(json.dumps(value, ensure_ascii=False), flush=True)
@@ -118,7 +120,7 @@ if __name__ == "__main__":
     parser.add_argument("--model")
     parser.add_argument("--audio")
     parser.add_argument("--language", default="en")
-    parser.add_argument("--batch-size", type=int, default=4)
+    parser.add_argument("--batch-size", type=int, default=8)
     args = parser.parse_args()
     try:
         {"probe": probe, "download": lambda: download(args), "transcribe": lambda: transcribe(args)}[args.command]()

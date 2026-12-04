@@ -3,6 +3,7 @@
 /dist/
 /coverage/
 /.vite/
+# Local caches: ASR models/engine, Hugging Face blobs, Vite (never committed)
 /.cache/
 /.remotion/
 *.tsbuildinfo

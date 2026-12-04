@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { ROOT } from '../paths';
+import { ROOT, PYTHON } from '../paths';
 import { runProcess, parseJsonLine } from '../process';
 import { getModel, isModelInstalled, modelPath } from '../models/manager';
 import type { AsrAdapter, TranscribeRequest, Caption } from './types';
@@ -12,7 +12,7 @@ export class FasterWhisperAdapter implements AsrAdapter {
     try {
       value = parseJsonLine(
         await runProcess(
-          process.env.ACV_PYTHON ?? 'python',
+          PYTHON,
           [path.join(ROOT, 'server/asr/gpu_bridge.py'), 'probe'],
           { timeoutMs: 20000 },
         ),
@@ -31,7 +31,7 @@ export class FasterWhisperAdapter implements AsrAdapter {
     if (model.engine !== 'gpu' || !(await isModelInstalled(model)))
       throw new Error('请先下载 CT2 模型');
     const output = await runProcess(
-      process.env.ACV_PYTHON ?? 'python',
+      PYTHON,
       [
         path.join(ROOT, 'server/asr/gpu_bridge.py'),
         'transcribe',
@@ -42,7 +42,7 @@ export class FasterWhisperAdapter implements AsrAdapter {
         '--language',
         req.language,
         '--batch-size',
-        '4',
+        '8',
       ],
       {
         signal: req.signal,

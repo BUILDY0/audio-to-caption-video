@@ -16,8 +16,14 @@ export async function selectAdapter(
   const { cpu: cpuAdapter, gpu: gpuAdapter, installed: isModelInstalled } = services;
   const selected = getModel(req.modelId);
   const cpu = getModel(selected.cpuModelId);
-  const gpu = modelRegistry.find((m) => m.engine === 'gpu' && m.cpuModelId === cpu.id);
   const useCpu = (notice?: string) => ({ adapter: cpuAdapter, modelId: cpu.id, notice });
+  // Several CT2 models may share one ggml fallback; prefer an installed matching model.
+  const firstInstalledGpu = async () => {
+    for (const model of modelRegistry)
+      if (model.engine === 'gpu' && model.cpuModelId === cpu.id && (await isModelInstalled(model)))
+        return model;
+    return undefined;
+  };
   if (req.backend === 'cpu') {
     if (selected.engine !== 'cpu') throw new Error('强制 CPU 请选择 ggml 模型');
     return useCpu();
@@ -26,11 +32,19 @@ export async function selectAdapter(
   if (req.backend === 'gpu') {
     if (!availability.available)
       throw new Error('GPU 不可用：' + availability.reason + '。请选择 CPU 或自动模式。');
-    if (!gpu || !(await isModelInstalled(gpu))) throw new Error('请下载对应 CT2 模型后使用 GPU');
+    if (selected.engine === 'gpu') {
+      if (!(await isModelInstalled(selected))) throw new Error('请下载对应 CT2 模型后使用 GPU');
+      return { adapter: gpuAdapter, modelId: selected.id };
+    }
+    const gpu = await firstInstalledGpu();
+    if (!gpu) throw new Error('请下载对应 CT2 模型后使用 GPU');
     return { adapter: gpuAdapter, modelId: gpu.id };
   }
-  if (availability.available && gpu && (await isModelInstalled(gpu)))
-    return { adapter: gpuAdapter, modelId: gpu.id };
+  const gpu =
+    selected.engine === 'gpu' && (await isModelInstalled(selected))
+      ? selected
+      : await firstInstalledGpu();
+  if (availability.available && gpu) return { adapter: gpuAdapter, modelId: gpu.id };
   if (!(await isModelInstalled(cpu)))
     throw new Error('自动回退需要 CPU 模型 ' + cpu.id + '，请先下载该模型');
   return useCpu(

@@ -90,4 +90,35 @@ describe('本地GUI模式与动作', () => {
       draftSignature(defaultForm, [{ ...lines[0], text: 'edited' }]),
     );
   });
+  it('多个GPU模型共享CPU回退时优先已安装的', () => {
+    const shared: Model[] = [
+      {
+        id: 'large-v3',
+        engine: 'cpu',
+        installed: true,
+        bytes: 1,
+        cpuModelId: 'large-v3',
+        download: null,
+      },
+      {
+        id: 'fw-large-v3',
+        engine: 'gpu',
+        installed: true,
+        bytes: 1,
+        cpuModelId: 'large-v3',
+        download: null,
+      },
+      {
+        id: 'fw-distil-large-v3.5.en',
+        engine: 'gpu',
+        installed: false,
+        bytes: 1,
+        cpuModelId: 'large-v3',
+        download: null,
+      },
+    ];
+    expect(backendModel({ ...defaultForm, modelId: 'large-v3' }, 'gpu', shared)).toBe(
+      'fw-large-v3',
+    );
+  });
 });

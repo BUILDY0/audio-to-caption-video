@@ -2,7 +2,7 @@ import path from 'node:path';
 import { stat, mkdir, rename, readFile, mkdtemp, writeFile } from 'node:fs/promises';
 import { downloadWhisperModel, type WhisperModel } from '@remotion/install-whisper-cpp';
 import registry from './registry.json';
-import { CPU_MODELS, CT2_MODELS, CACHE, ROOT } from '../paths';
+import { CPU_MODELS, CT2_MODELS, CACHE, ROOT, PYTHON } from '../paths';
 import { runProcess } from '../process';
 export type ModelDefinition = (typeof registry.models)[number];
 export type DownloadState = {
@@ -102,7 +102,7 @@ export class ModelManager {
     } else {
       const staging = await mkdtemp(path.join(CT2_MODELS, '.download-'));
       await runProcess(
-        process.env.ACV_PYTHON ?? 'python',
+        PYTHON,
         [
           path.join(ROOT, 'server/asr/gpu_bridge.py'),
           'download',

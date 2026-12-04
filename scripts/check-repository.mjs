@@ -9,7 +9,7 @@ const git = (args) => {
 };
 const names = git(['ls-files', '--cached', '-z']).split('\u0000').filter(Boolean);
 const forbidden =
-  /^(?:\.data|\.workbuddy|node_modules|dist|out|output|uploads|models|\.venv|venv|\.idea|\.vscode|\.claude|\.agents)\//;
+  /^(?:\.cache|\.data|\.workbuddy|node_modules|dist|out|output|uploads|models|\.venv|venv|\.idea|\.vscode|\.claude|\.agents)\//;
 const media = /\.(?:mp3|wav|m4a|mp4|srt|aac|flac|ogg|opus|webm|safetensors|pem|key)$/i;
 const warnings = [],
   sizes = [];
