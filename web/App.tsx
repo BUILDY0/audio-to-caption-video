@@ -25,6 +25,10 @@ import {
   transcriptionProblem,
   localUrl,
   bytes,
+  formatDuration,
+  totalDurationMs,
+  videoFileName,
+  videoDisplayName,
   type Model,
   type Backend,
   type SettingsTab,
@@ -760,6 +764,46 @@ export function App() {
                             : (job.backendUsed ?? job.settings.modelId)}
                         </span>
                       </div>
+                      <div className="job-meta">
+                        <span title={job.modelUsed ? '实际使用的模型' : '提交时选择的模型'}>
+                          模型 <b>{job.modelUsed ?? job.settings.modelId}</b>
+                        </span>
+                        <span>
+                          转录 <b>{formatDuration(job.transcriptionMs)}</b>
+                        </span>
+                        <span>
+                          渲染 <b>{formatDuration(job.renderMs)}</b>
+                        </span>
+                        <span title="转录 + 渲染的机器处理时间，不含排队和人工校对">
+                          总耗时 <b>{formatDuration(totalDurationMs(job))}</b>
+                        </span>
+                      </div>
+                      <div className="job-file">
+                        <span className="job-file-label">视频文件</span>
+                        {job.output ? (
+                          <a
+                            className="job-file-name"
+                            href={job.output}
+                            download={videoDisplayName(job)}
+                            title={
+                              '实际产物：' +
+                              videoFileName(job) +
+                              (job.finishedAt ? '' : ' · 完成时间未记录，名称使用创建时间')
+                            }
+                          >
+                            {videoDisplayName(job)}
+                          </a>
+                        ) : (
+                          <span
+                            className="job-file-name pending"
+                            title={'预定产物：' + videoFileName(job)}
+                          >
+                            {videoDisplayName(job)}
+                          </span>
+                        )}
+                        {!job.output && <span className="job-file-tag">待生成</span>}
+                        {job.outputStale && <span className="job-file-tag">旧版</span>}
+                      </div>
                       {(job.notice || job.error) && (
                         <details className={job.error ? 'job-error-details' : 'job-message'}>
                           <summary>{job.error ? '查看失败原因' : '处理提示'}</summary>
@@ -804,7 +848,12 @@ export function App() {
                         </button>
                       )}
                       {job.output && (
-                        <a className="button small" href={job.output} download>
+                        <a
+                          className="button small"
+                          href={job.output}
+                          download={videoDisplayName(job)}
+                          title={'下载为 ' + videoDisplayName(job)}
+                        >
                           {job.outputStale ? '旧版 MP4' : 'MP4'}
                         </a>
                       )}

@@ -41,6 +41,11 @@ export type Job = {
   settings: FormSettings;
   props?: VideoProps;
   backendUsed?: string;
+  modelUsed?: string;
+  transcriptionMs?: number;
+  renderMs?: number;
+  startedAt?: string;
+  finishedAt?: string;
   notice?: string;
   error?: string;
   output?: string;
@@ -246,6 +251,9 @@ export class BatchQueue extends EventEmitter {
         stage: transcribe ? '等待重新转录' : '等待重新渲染',
         progress: transcribe ? 0 : 40,
         stem: this.services.safeOutputName(job.name) + '-' + randomUUID().slice(0, 8),
+        finishedAt: undefined,
+        renderMs: undefined,
+        ...(transcribe ? { transcriptionMs: undefined, modelUsed: undefined } : {}),
       });
     }
     this.update(job, patch);
@@ -285,12 +293,17 @@ export class BatchQueue extends EventEmitter {
       void this.execute(job, controller.signal)
         .catch((e) => {
           if (controller.signal.aborted) {
-            this.update(job, { status: 'cancelled', stage: '已取消' });
+            this.update(job, {
+              status: 'cancelled',
+              stage: '已取消',
+              finishedAt: new Date().toISOString(),
+            });
           } else
             this.update(job, {
               status: 'error',
               stage: '处理失败',
               error: e instanceof Error ? e.message : String(e),
+              finishedAt: new Date().toISOString(),
             });
         })
         .finally(() => {
@@ -302,6 +315,10 @@ export class BatchQueue extends EventEmitter {
     }
   }
   private async execute(job: Job, signal: AbortSignal) {
+    this.update(job, {
+      startedAt: job.startedAt ?? new Date().toISOString(),
+      finishedAt: undefined,
+    });
     if (!job.props) {
       this.update(job, {
         status: 'normalizing',
@@ -334,11 +351,13 @@ export class BatchQueue extends EventEmitter {
       };
       let selection = await this.services.selectAdapter(req);
       signal.throwIfAborted();
+      const transcriptionStart = Date.now();
       this.update(job, {
         status: 'transcribing',
         stage: '离线语音转录（首次会安装 CPU 引擎）',
         progress: 5,
         backendUsed: selection.adapter.id,
+        modelUsed: selection.modelId,
         notice: selection.notice,
       });
       let captions: Caption[];
@@ -363,6 +382,7 @@ export class BatchQueue extends EventEmitter {
         selection = { adapter: cpuAdapter, modelId: cpuModel.id };
         this.update(job, {
           backendUsed: 'whisper-cpp',
+          modelUsed: cpuModel.id,
           notice: 'GPU 转录失败，已回退 CPU：' + String(e),
         });
         captions = await cpuAdapter.transcribe({ ...req, modelId: cpuModel.id });
@@ -383,6 +403,7 @@ export class BatchQueue extends EventEmitter {
         props,
         srt: '/outputs/' + encodeURIComponent(srt),
         progress: 40,
+        transcriptionMs: Date.now() - transcriptionStart,
         sourceCaptions: captions.map((c) => ({ ...c })),
         transcriptionConfig: getTranscriptionConfig(job.settings),
         needsTranscription: false,
@@ -398,6 +419,7 @@ export class BatchQueue extends EventEmitter {
     signal.throwIfAborted();
     const props = job.props!;
     await this.services.writeFile(path.join(OUT, job.stem + '.srt'), toSrt(props.lines), 'utf8');
+    const renderStart = Date.now();
     this.update(job, {
       status: 'rendering',
       stage: `正在渲染 ${props.width} × ${props.height} / ${props.fps}fps MP4`,
@@ -416,6 +438,8 @@ export class BatchQueue extends EventEmitter {
       progress: 100,
       output: '/outputs/' + encodeURIComponent(job.stem + '.mp4'),
       outputStale: false,
+      renderMs: Date.now() - renderStart,
+      finishedAt: new Date().toISOString(),
     });
   }
 }

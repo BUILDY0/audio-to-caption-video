@@ -39,6 +39,49 @@ export function matchesJobFilter(job: Job, filter: JobFilter) {
   return ['error', 'cancelled'].includes(job.status);
 }
 export const localUrl = (url: string) => url.replace('http://127.0.0.1:3001', '');
+export function formatDuration(ms?: number) {
+  if (ms === undefined || !Number.isFinite(ms) || ms < 0) return '—';
+  if (ms < 60_000) return (ms / 1000).toFixed(1) + ' 秒';
+  const totalSeconds = Math.round(ms / 1000);
+  const minutes = Math.floor(totalSeconds / 60);
+  if (minutes < 60) return `${minutes} 分 ${totalSeconds % 60} 秒`;
+  return `${Math.floor(minutes / 60)} 小时 ${minutes % 60} 分`;
+}
+export function totalDurationMs(job: Job) {
+  if (job.transcriptionMs === undefined || job.renderMs === undefined) return undefined;
+  return job.transcriptionMs + job.renderMs;
+}
+export function videoFileName(job: Job) {
+  if (!job.output) return job.stem + '.mp4';
+  const raw = job.output.split('/').pop() ?? '';
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+function fileStamp(iso?: string) {
+  const parsed = iso ? new Date(iso) : new Date();
+  const date = Number.isNaN(parsed.getTime()) ? new Date() : parsed;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return (
+    String(date.getFullYear()) +
+    pad(date.getMonth() + 1) +
+    pad(date.getDate()) +
+    '-' +
+    pad(date.getHours()) +
+    pad(date.getMinutes()) +
+    pad(date.getSeconds())
+  );
+}
+export function videoDisplayName(job: Job) {
+  const base =
+    (job.title || job.name)
+      .replace(/[<>:"/\\|?*\x00-\x1f]/g, '_')
+      .replace(/[. ]+$/, '')
+      .slice(0, 80) || 'video';
+  return base + '_' + fileStamp(job.finishedAt ?? job.createdAt) + '.mp4';
+}
 export function bytes(value: number | null) {
   return value === null
     ? '体积待确认'

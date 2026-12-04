@@ -686,6 +686,52 @@ textarea {
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
+.job-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 12px;
+  margin-top: 6px;
+  font-size: 10px;
+  color: var(--muted);
+}
+.job-meta b {
+  font-weight: 500;
+  color: #3b4a5e;
+  font-variant-numeric: tabular-nums;
+}
+.job-file {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  margin-top: 6px;
+  font-size: 10px;
+  color: var(--muted);
+}
+.job-file-label {
+  flex: none;
+}
+.job-file-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #315c9b;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+a.job-file-name:hover {
+  text-decoration: underline;
+}
+.job-file-name.pending {
+  color: var(--muted);
+}
+.job-file-tag {
+  flex: none;
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: #fdf3dd;
+  color: #91691e;
+}
 .job-state {
   font-size: 11px;
 }
@@ -1044,6 +1090,9 @@ progress::-moz-progress-bar {
   .job-actions {
     grid-column: 1/-1;
     justify-content: flex-start;
+  }
+  .job-file {
+    flex-wrap: wrap;
   }
   .controls-scroll {
     max-height: 620px;

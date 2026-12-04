@@ -7,6 +7,10 @@ import {
   backendModel,
   transcriptionProblem,
   draftSignature,
+  formatDuration,
+  totalDurationMs,
+  videoFileName,
+  videoDisplayName,
   type Model,
 } from '../web/ui-state';
 const job = (status: Job['status']): Job => ({
@@ -120,5 +124,80 @@ describe('本地GUI模式与动作', () => {
     expect(backendModel({ ...defaultForm, modelId: 'large-v3' }, 'gpu', shared)).toBe(
       'fw-large-v3',
     );
+  });
+});
+describe('任务详情展示辅助函数', () => {
+  it('耗时按秒/分/小时格式化，缺失显示占位', () => {
+    expect(formatDuration(undefined)).toBe('—');
+    expect(formatDuration(-1)).toBe('—');
+    expect(formatDuration(1234)).toBe('1.2 秒');
+    expect(formatDuration(83_000)).toBe('1 分 23 秒');
+    expect(formatDuration(3_723_000)).toBe('1 小时 2 分');
+  });
+  it('总耗时为转录加渲染的处理时间，缺任一阶段或旧任务显示占位', () => {
+    expect(
+      totalDurationMs({
+        ...job('done'),
+        transcriptionMs: 5_600,
+        renderMs: 51_600,
+        startedAt: '2026-01-01T00:00:00.000Z',
+        finishedAt: '2026-01-01T00:01:23.000Z',
+      }),
+    ).toBe(57_200);
+    expect(
+      totalDurationMs({ ...job('awaiting-review'), transcriptionMs: 5_600 }),
+    ).toBeUndefined();
+    expect(
+      totalDurationMs({
+        ...job('done'),
+        startedAt: '2026-01-01T00:00:00.000Z',
+        finishedAt: '2026-01-01T00:01:23.000Z',
+      }),
+    ).toBeUndefined();
+  });
+  it('视频文件名取自实际产物，未渲染时显示预定名', () => {
+    expect(
+      videoFileName({ ...job('done'), output: '/outputs/audio-ab12cd34.mp4', stem: 'other' }),
+    ).toBe('audio-ab12cd34.mp4');
+    expect(
+      videoFileName({ ...job('done'), output: '/outputs/%E4%B8%AD%E6%96%87.mp4' }),
+    ).toBe('中文.mp4');
+    expect(videoFileName({ ...job('pending'), stem: 'audio-ab12cd34' })).toBe(
+      'audio-ab12cd34.mp4',
+    );
+  });
+  it('文件名按标题加完成时间生成，无完成时间的旧任务回退创建时间', () => {
+    const stamp = (iso: string) => {
+      const date = new Date(iso);
+      const pad = (n: number) => String(n).padStart(2, '0');
+      return (
+        String(date.getFullYear()) +
+        pad(date.getMonth() + 1) +
+        pad(date.getDate()) +
+        '-' +
+        pad(date.getHours()) +
+        pad(date.getMinutes()) +
+        pad(date.getSeconds())
+      );
+    };
+    const finishedAt = '2026-01-02T03:04:05.000Z';
+    expect(
+      videoDisplayName({
+        ...job('done'),
+        title: 'RV001 | Difficult Customer',
+        finishedAt,
+        createdAt: '2020-01-01T00:00:00.000Z',
+      }),
+    ).toBe('RV001 _ Difficult Customer_' + stamp(finishedAt) + '.mp4');
+    expect(videoDisplayName({ ...job('done'), title: 'a/b:c', finishedAt })).toBe(
+      'a_b_c_' + stamp(finishedAt) + '.mp4',
+    );
+    expect(
+      videoDisplayName({
+        ...job('awaiting-review'),
+        title: 'demo2',
+        createdAt: '2026-03-04T05:06:07.000Z',
+      }),
+    ).toBe('demo2_' + stamp('2026-03-04T05:06:07.000Z') + '.mp4');
   });
 });

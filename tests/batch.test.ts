@@ -217,3 +217,52 @@ describe('新任务保留模型原始分段', () => {
     expect(() => queue.originalSegments(job.id)).toThrow('重新转录');
   });
 });
+describe('任务展示用的计时与模型字段', () => {
+  it('完成的任务记录实际模型、转录耗时、渲染耗时与起止时间', async () => {
+    const queue = createQueue();
+    const [job] = queue.submit({
+      files: [{ assetId: 'a' }],
+      settings: { ...defaultForm, review: false },
+    });
+    await until(() => job.status === 'done');
+    expect(job.modelUsed).toBe('tiny.en');
+    expect(job.transcriptionMs).toBeGreaterThanOrEqual(0);
+    expect(job.renderMs).toBeGreaterThanOrEqual(0);
+    expect(job.startedAt).toMatch(/^\d{4}-/);
+    expect(job.finishedAt).toMatch(/^\d{4}-/);
+  });
+  it('待校对时只完成转录计时，确认后才补上渲染耗时', async () => {
+    const queue = createQueue();
+    const [job] = queue.submit({ files: [{ assetId: 'a' }], settings: defaultForm });
+    await until(() => job.status === 'awaiting-review');
+    expect(job.modelUsed).toBe('tiny.en');
+    expect(job.transcriptionMs).toBeGreaterThanOrEqual(0);
+    expect(job.renderMs).toBeUndefined();
+    expect(job.finishedAt).toBeUndefined();
+    queue.approve(job.id, job.props!.lines);
+    await until(() => job.status === 'done');
+    expect(job.renderMs).toBeGreaterThanOrEqual(0);
+    expect(job.finishedAt).toBeTruthy();
+  });
+  it('重新渲染保留转录信息，重新转录后重新记录模型与耗时', async () => {
+    const queue = createQueue();
+    const [job] = queue.submit({
+      files: [{ assetId: 'a' }],
+      settings: { ...defaultForm, review: false },
+    });
+    await until(() => job.status === 'done');
+    const firstTranscriptionMs = job.transcriptionMs;
+    const firstStartedAt = job.startedAt;
+    queue.edit(job.id, { settings: { ...job.settings, title: 'edited' }, render: true });
+    await until(() => job.status === 'done');
+    expect(job.modelUsed).toBe('tiny.en');
+    expect(job.transcriptionMs).toBe(firstTranscriptionMs);
+    expect(job.renderMs).toBeGreaterThanOrEqual(0);
+    expect(job.startedAt).toBe(firstStartedAt);
+    queue.edit(job.id, { settings: job.settings, render: true, retranscribe: true });
+    await until(() => job.status === 'done');
+    expect(job.modelUsed).toBe('tiny.en');
+    expect(job.transcriptionMs).toBeGreaterThanOrEqual(0);
+    expect(job.renderMs).toBeGreaterThanOrEqual(0);
+  });
+});
