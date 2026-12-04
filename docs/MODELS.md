@@ -10,10 +10,10 @@
 | --- | --- | --- |
 | 运行时 | whisper.cpp 1.7.6（Windows 官方二进制，Linux 源码编译） | Python + faster-whisper >=1.1,<2 / CTranslate2 |
 | 权重格式 | ggml 单文件，`.cache/audio-caption-tool/whisper-cpp/` | CT2 目录，`.cache/audio-caption-tool/ct2/<id>/` |
-| 推理参数 | `-ng`；`-t min(8, max(1, availableParallelism()-1))`；关闭逐词时间戳、按词拆分与翻译 | `device=cuda`、`compute_type=int8_float16`、`local_files_only=True`；`BatchedInferencePipeline(batch_size=8, word_timestamps=False, vad_filter=True)` |
+| 推理参数 | `-ng`；`-t min(8, max(1, availableParallelism()-1))`；关闭逐词时间戳、按词拆分与翻译 | `device=cuda`、`compute_type=int8_float16`、`local_files_only=True`；`BatchedInferencePipeline(batch_size=8, word_timestamps=False, vad_filter=True, without_timestamps=False)` |
 | 并发 | 任务并发 1–2（默认 1，队列上限 2） | `gpuGate` 全局串行，任务并发设为 2 也不会同时加载两个模型 |
 | 语言 | `.en` 仅英语，其余为多语言 | 同上，`fw-distil-large-v3.5.en` 仅英语 |
-| 分段 | 保留模型原始 segment 与时间，不二次切句 | 同上；VAD 会过滤静音，分段与 CPU 不保证一致 |
+| 分段 | 保留模型原始 segment 与时间，不二次切句 | 同上；显式开启时间戳 token 切句以贴近 CPU 粒度，VAD 仍会过滤静音；批处理偶发的段间时间回退只在适配器收敛非法边界（不改文本、不切句），分段与 CPU 不保证一致 |
 | 渲染 | Remotion Chrome Headless Shell，渲染线程 1–8（默认 2） | GPU 只加速 ASR，不加速浏览器画面 |
 
 ## CPU 模型（whisper.cpp / ggml）

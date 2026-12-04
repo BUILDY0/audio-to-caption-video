@@ -3,6 +3,26 @@ import { ROOT, PYTHON } from '../paths';
 import { runProcess, parseJsonLine } from '../process';
 import { getModel, isModelInstalled, modelPath } from '../models/manager';
 import type { AsrAdapter, TranscribeRequest, Caption } from './types';
+// Batched VAD decoding sometimes maps a segment start before the previous
+// segment's end (notably with distil models). Clamp only invalid boundaries:
+// keep text and segment order, never split or merge lines.
+export function normalizeGpuTimeline(
+  lines: Caption[],
+  durationMs: number,
+  shiftMs: number,
+): Caption[] {
+  const result: Caption[] = [];
+  let previousEnd = 0;
+  for (const line of lines) {
+    if (!line.text) continue;
+    const startMs = Math.max(previousEnd, line.startMs + shiftMs);
+    const endMs = Math.max(startMs, Math.min(durationMs, line.endMs + shiftMs));
+    if (endMs <= startMs) continue;
+    result.push({ text: line.text, startMs, endMs });
+    previousEnd = endMs;
+  }
+  return result;
+}
 export class FasterWhisperAdapter implements AsrAdapter {
   readonly id = 'faster-whisper' as const;
   private cached?: { at: number; value: { available: boolean; reason: string } };
@@ -55,13 +75,6 @@ export class FasterWhisperAdapter implements AsrAdapter {
       },
     );
     const result = parseJsonLine<{ lines: Caption[] }>(output);
-    const shift = req.speechStartSec * 1000;
-    return result.lines
-      .map((c) => ({
-        ...c,
-        startMs: c.startMs + shift,
-        endMs: Math.min(req.durationMs, c.endMs + shift),
-      }))
-      .filter((c) => c.text && c.endMs > c.startMs);
+    return normalizeGpuTimeline(result.lines, req.durationMs, req.speechStartSec * 1000);
   }
 }

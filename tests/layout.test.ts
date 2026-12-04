@@ -72,11 +72,24 @@ describe('历史/当前/即将播放字幕', () => {
       ['B', 'current'],
       ['C', 'upcoming'],
     ]));
-  it('间隙没有正在播放行，仍保留历史和下一行', () =>
-    expect(getCaptionWindow(lines, 500, 2, 1).map((x) => [x.line.text, x.role])).toEqual([
-      ['A', 'history'],
-      ['B', 'upcoming'],
+  it('间隙期当前行延续显示，窗口不跳动', () => {
+    const during = getCaptionWindow(lines, 350);
+    for (const now of [400, 500, 599]) expect(getCaptionWindow(lines, now)).toEqual(during);
+    expect(getCaptionWindow(lines, 600).find((x) => x.role === 'current')?.line.text).toBe('B');
+  });
+  it('间隙期不预显未播放行也不会整屏空白', () =>
+    expect(getCaptionWindow(lines, 500, 2, 0).map((x) => [x.line.text, x.role])).toEqual([
+      ['A', 'current'],
     ]));
+  it('长间隙保持上一段，末行结束后仍全部转为历史', () => {
+    const gapped = [
+      { text: 'A', startMs: 0, endMs: 1000 },
+      { text: 'B', startMs: 4360, endMs: 5000 },
+    ];
+    expect(getCaptionWindow(gapped, 3000).find((x) => x.role === 'current')?.line.text).toBe('A');
+    expect(getCaptionWindow(gapped, 4360).find((x) => x.role === 'current')?.line.text).toBe('B');
+    expect(getCaptionWindow(gapped, 5200).every((x) => x.role === 'history')).toBe(true);
+  });
   it('最后一行和播放结束不虚构下一行', () => {
     expect(getCaptionWindow(lines, 1300).filter((x) => x.role === 'upcoming')).toHaveLength(0);
     expect(getCaptionWindow(lines, 1700).every((x) => x.role === 'history')).toBe(true);

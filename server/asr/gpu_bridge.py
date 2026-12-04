@@ -103,7 +103,17 @@ def transcribe(args):
     from faster_whisper import WhisperModel, BatchedInferencePipeline
     model = WhisperModel(args.model, device="cuda", compute_type="int8_float16", local_files_only=True)
     pipeline = BatchedInferencePipeline(model=model)
-    segments, info = pipeline.transcribe(args.audio, language=None if args.language == "auto" else args.language, batch_size=args.batch_size, word_timestamps=False, vad_filter=True)
+    # Batched decoding defaults to without_timestamps=True, which emits one long
+    # segment per VAD speech chunk. Keep Whisper timestamp tokens so GPU segments
+    # use the same sentence-level granularity as whisper.cpp on CPU.
+    segments, info = pipeline.transcribe(
+        args.audio,
+        language=None if args.language == "auto" else args.language,
+        batch_size=args.batch_size,
+        word_timestamps=False,
+        vad_filter=True,
+        without_timestamps=False,
+    )
     lines = []
     for segment in segments:
         text = segment.text.strip()

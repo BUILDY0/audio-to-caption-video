@@ -4,7 +4,7 @@
 
 FormSettings → ASR Adapter → Caption[] → VideoProps → Remotion Audiogram。
 
-src/schema.ts定义参数和默认值；前端、后端、预览和工作台共用。转录后保留模型原始segment文本和起止时间，不通过字符、词数或标点二次切句。元数据根据durationMs、fps、width、height计算；selectComposition和renderMedia使用同一份inputProps。
+src/schema.ts定义参数和默认值；前端、后端、预览和工作台共用。转录后保留模型原始segment文本和起止时间，不通过字符、词数或标点二次切句；GPU批处理若产生段起点早于前一段终点或超出音频时长，适配器仅收敛该边界。元数据根据durationMs、fps、width、height计算；selectComposition和renderMedia使用同一份inputProps。
 
 ## 分层
 

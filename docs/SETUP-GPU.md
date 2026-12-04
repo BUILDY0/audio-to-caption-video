@@ -48,7 +48,7 @@ npm start
 
 各模型的体积、语言、特点、速度档位与 CPU 回退关系见 [模型与性能](MODELS.md)。
 
-推理使用 `WhisperModel(device='cuda', compute_type='int8_float16', local_files_only=True)`，经 `BatchedInferencePipeline` 以 `batch_size=8, word_timestamps=False, vad_filter=True` 转录（见 `server/asr/gpu_bridge.py`）。GPU 转录全局串行，不因两任务并发而加载两个大模型。
+推理使用 `WhisperModel(device='cuda', compute_type='int8_float16', local_files_only=True)`，经 `BatchedInferencePipeline` 以 `batch_size=8, word_timestamps=False, vad_filter=True, without_timestamps=False` 转录（见 `server/asr/gpu_bridge.py`）。批处理默认关闭时间戳 token，会把每个 VAD 语音块输出成一条几十秒的长字幕；这里显式开启 Whisper 原生时间戳切句，以 CPU 的句级分段为基准，同时保留批处理加速。VAD 静音过滤、模型与量化差异仍会造成边界和文字不完全一致。批处理 + VAD 的时间戳映射偶尔把后一段起点映射到前一段终点之前（蒸馏模型更明显），`server/asr/faster-whisper.ts` 只把这些非法边界收敛到前一段结束或音频时长，不改文本、不切句，因此不会因时间轴校验而整段转录失败。GPU 转录全局串行，不因两任务并发而加载两个大模型。
 
 ## 正式机待验收
 

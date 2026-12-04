@@ -1,10 +1,53 @@
 import { toSrt, srtTimestamp, activeCaptionIndex, validateTimeline } from '../src/caption-utils';
 import { captionSchema, formSchema, videoPropsSchema, demoProps } from '../src/schema';
+import { normalizeGpuTimeline } from '../server/asr/faster-whisper';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { ROOT } from '../server/paths';
 describe('行级字幕契约', () => {
   it('CPU 显式关闭默认逐词拆分', async () => {
     const { CPU_TRANSCRIPTION_OPTIONS } = await import('../server/asr/whisper-cpp');
     expect(CPU_TRANSCRIPTION_OPTIONS.tokensPerItem).toBe(0);
     expect(CPU_TRANSCRIPTION_OPTIONS.tokenLevelTimestamps).toBe(false);
+  });
+  it('GPU 批处理显式保留时间戳切句，避免整段语音合成一条长字幕', () => {
+    const bridge = readFileSync(path.join(ROOT, 'server/asr/gpu_bridge.py'), 'utf8');
+    expect(bridge).toContain('without_timestamps=False');
+  });
+  it('GPU 时间回退只收敛边界，不改文本、不合并段、不越界', () => {
+    const lines = normalizeGpuTimeline(
+      [
+        { text: 'A', startMs: 100, endMs: 500 },
+        { text: 'B', startMs: 400, endMs: 900 },
+        { text: 'C', startMs: 950, endMs: 2000 },
+      ],
+      1000,
+      0,
+    );
+    expect(lines).toEqual([
+      { text: 'A', startMs: 100, endMs: 500 },
+      { text: 'B', startMs: 500, endMs: 900 },
+      { text: 'C', startMs: 950, endMs: 1000 },
+    ]);
+    expect(() => validateTimeline(lines, 1000)).not.toThrow();
+  });
+  it('GPU 时间收敛保留语音起点偏移并丢弃超出音频的段', () => {
+    const lines = normalizeGpuTimeline(
+      [
+        { text: 'A', startMs: 100, endMs: 500 },
+        { text: 'B', startMs: 450, endMs: 800 },
+        { text: 'C', startMs: 800, endMs: 1200 },
+        { text: 'D', startMs: 1600, endMs: 2000 },
+      ],
+      1500,
+      500,
+    );
+    expect(lines).toEqual([
+      { text: 'A', startMs: 600, endMs: 1000 },
+      { text: 'B', startMs: 1000, endMs: 1300 },
+      { text: 'C', startMs: 1300, endMs: 1500 },
+    ]);
+    expect(() => validateTimeline(lines, 1500)).not.toThrow();
   });
   it('正确格式化毫秒及小时', () => {
     expect(srtTimestamp(3723045)).toBe('01:02:03,045');

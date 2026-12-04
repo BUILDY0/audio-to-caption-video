@@ -42,7 +42,11 @@ export function getCaptionWindow(
   maxUpcoming = 2,
 ): CaptionWindowLine[] {
   const last = activeCaptionIndex(lines, nowMs);
-  const current = last >= 0 && nowMs < lines[last].endMs ? last : -1;
+  // Keep the last line highlighted through the silence gap up to the next line's
+  // start, so captions do not blink out when ASR timestamps are not adjacent.
+  // After the final line ends there is nothing to hand over to, so it becomes history.
+  const handsOverToNextLine = last >= 0 && last + 1 < lines.length;
+  const current = last >= 0 && (nowMs < lines[last].endMs || handsOverToNextLine) ? last : -1;
   const anchor = current >= 0 ? current : last + 1;
   const historyEnd = anchor - 1;
   const result: CaptionWindowLine[] = [];
@@ -50,7 +54,7 @@ export function getCaptionWindow(
     result.push({ line: lines[i], index: i, role: 'history', offset: i - anchor });
   if (current >= 0)
     result.push({ line: lines[current], index: current, role: 'current', offset: 0 });
-  // Before speech or in a pause, the center slot stays empty; previews remain below it.
+  // Before the first line and after the last one, the center slot stays empty; previews remain below it.
   const upcomingStart = current >= 0 ? current + 1 : anchor;
   for (let i = upcomingStart; i < Math.min(lines.length, upcomingStart + maxUpcoming); i++)
     result.push({ line: lines[i], index: i, role: 'upcoming', offset: i - upcomingStart + 1 });
