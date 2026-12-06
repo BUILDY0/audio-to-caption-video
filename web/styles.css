@@ -947,6 +947,7 @@ progress::-moz-progress-bar {
 .caption-tools {
   padding: 10px 20px;
   display: flex;
+  flex-wrap: wrap;
   gap: 18px;
   align-items: start;
   font-size: 11px;
@@ -961,6 +962,28 @@ progress::-moz-progress-bar {
 }
 .caption-tools details[open] .button {
   margin-top: 10px;
+}
+.caption-files {
+  flex: 1 1 380px;
+  max-width: 520px;
+}
+.caption-file-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.caption-tools details[open] .caption-file-actions .button {
+  margin-top: 0;
+}
+.caption-file-feedback {
+  font-size: 11px;
+  line-height: 1.6;
+  margin: 6px 0 0;
+  color: #3f6b48;
+  overflow-wrap: anywhere;
+}
+.caption-file-feedback.error-text {
+  color: #a03d37;
 }
 .dialog-footer {
   padding: 14px 20px;

@@ -1,5 +1,11 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Caption } from '../src/schema';
+import {
+  captionFileName,
+  parseCaptionFile,
+  toCaptionFile,
+  type CaptionFormat,
+} from './caption-files';
 type Props = {
   name: string;
   durationMs: number;
@@ -37,6 +43,49 @@ export function CaptionEditor({
   cancel.current = onCancel;
   const locked = useRef(busy);
   locked.current = busy;
+  const [fileNotice, setFileNotice] = useState<{ text: string; error: boolean } | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const download = (format: CaptionFormat) => {
+    if (!lines.length) {
+      setFileNotice({ text: '当前草稿没有字幕段可导出。', error: true });
+      return;
+    }
+    const url = URL.createObjectURL(
+      new Blob([toCaptionFile(lines, format)], {
+        type: format === 'srt' ? 'application/x-subrip;charset=utf-8' : 'text/plain;charset=utf-8',
+      }),
+    );
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = captionFileName(name, format);
+    document.body.append(anchor);
+    anchor.click();
+    anchor.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 0);
+    setFileNotice({
+      text: `已导出 ${lines.length} 段为 ${format.toUpperCase()}，修改后可用「导入并覆盖草稿」读回。`,
+      error: false,
+    });
+  };
+  const importFile = async (file: File) => {
+    if (file.size > 2 * 1024 * 1024) {
+      setFileNotice({ text: '字幕文件不能超过 2 MB。', error: true });
+      return;
+    }
+    try {
+      const imported = parseCaptionFile(await file.text(), file.name, lines, durationMs);
+      setLines(imported);
+      setFileNotice({
+        text: `已导入 ${imported.length} 段，草稿已覆盖；保存后才影响任务。`,
+        error: false,
+      });
+    } catch (error) {
+      setFileNotice({
+        text: `导入失败：${error instanceof Error ? error.message : String(error)}`,
+        error: true,
+      });
+    }
+  };
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
     const element = dialog.current!;
@@ -49,7 +98,7 @@ export function CaptionEditor({
       if (event.key === 'Tab') {
         const focusable = Array.from(
           element.querySelectorAll<HTMLElement>(
-            'button:not([disabled]),input:not([disabled]),textarea:not([disabled]),summary',
+            'button:not([disabled]),input:not([disabled]):not(.hidden),textarea:not([disabled]),summary',
           ),
         );
         const first = focusable[0],
@@ -92,7 +141,8 @@ export function CaptionEditor({
           </button>
         </header>
         <div className="dialog-info">
-          保留模型原始分段与时间戳。文字和时间修改会先留在草稿中，保存后才影响任务。
+          保留模型原始分段与时间戳。文字和时间修改会先留在草稿中，保存后才影响任务；也可导出 SRT /
+          TXT 在专业软件中修改后导入覆盖草稿。
         </div>
         {(error || serverError) && (
           <div className="inline-error" role="alert">
@@ -186,6 +236,48 @@ export function CaptionEditor({
             <p className="help">
               会替换当前字幕草稿，包括文字校对；没有原始分段的旧任务需重新转录。
             </p>
+          </details>
+          <details className="caption-files">
+            <summary>导入 / 导出 SRT、TXT</summary>
+            <div className="caption-file-actions">
+              <button className="button small" disabled={busy} onClick={() => download('srt')}>
+                导出 SRT
+              </button>
+              <button className="button small" disabled={busy} onClick={() => download('txt')}>
+                导出 TXT
+              </button>
+              <button
+                className="button small"
+                disabled={busy}
+                onClick={() => fileInput.current?.click()}
+              >
+                导入并覆盖草稿
+              </button>
+              <input
+                ref={fileInput}
+                className="hidden"
+                type="file"
+                accept=".srt,.txt,text/plain,application/x-subrip"
+                disabled={busy}
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  event.target.value = '';
+                  if (file) void importFile(file);
+                }}
+              />
+            </div>
+            <p className="help">
+              SRT 可在专业字幕软件中修改时间轴和文字；TXT 只含纯文本，每段一行，导入后按行覆盖文字、保留原时间轴。
+              导入会直接替换当前草稿，不会自动保存。
+            </p>
+            {fileNotice && (
+              <p
+                className={'caption-file-feedback' + (fileNotice.error ? ' error-text' : '')}
+                role={fileNotice.error ? 'alert' : 'status'}
+              >
+                {fileNotice.text}
+              </p>
+            )}
           </details>
         </div>
         <footer className="dialog-footer">
