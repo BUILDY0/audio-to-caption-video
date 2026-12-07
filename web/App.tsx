@@ -27,6 +27,7 @@ import {
   bytes,
   formatDuration,
   totalDurationMs,
+  presetImageUrls,
   videoFileName,
   videoDisplayName,
   type Model,
@@ -357,7 +358,8 @@ export function App() {
       setStudioBusy(false);
     }
   }
-  function savePreset() {
+  async function savePreset() {
+    if (lock) return;
     try {
       const settings = formSchema.parse(form),
         name = presetName.trim();
@@ -366,13 +368,21 @@ export function App() {
         return;
       }
       if (presets[name] && !window.confirm('已存在同名预设，要替换吗？')) return;
-      const updated = { ...presets, [name]: settings };
+      setBusy('preset');
+      const saved = await api<{ settings: FormSettings }>('/api/presets/assets', {
+        settings,
+        keep: presetImageUrls(presets, name),
+        replace: presets[name] ? presetImageUrls({ [name]: presets[name] }) : [],
+      });
+      const updated = { ...presets, [name]: formSchema.parse(saved.settings) };
       localStorage.setItem('acv-presets', JSON.stringify(updated));
       setPresets(updated);
       setPresetName('');
-      inform('预设已保存到当前浏览器。');
+      inform('预设已保存到当前浏览器，图片素材已复制到独立目录。');
     } catch (error) {
       inform(String(error), true);
+    } finally {
+      setBusy(null);
     }
   }
   function cancelCaption() {
@@ -533,9 +543,26 @@ export function App() {
                   ))}
                 </select>
               </label>
+              <label className="field">
+                覆盖已有预设
+                <select
+                  disabled={lock || !Object.keys(presets).length}
+                  aria-label="覆盖已有预设"
+                  value={presets[presetName] ? presetName : ''}
+                  onChange={(e) => setPresetName(e.target.value)}
+                >
+                  <option value="">新预设</option>
+                  {Object.keys(presets).map((name) => (
+                    <option key={name} value={name}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
+              </label>
               <div className="preset-save">
                 <input
                   aria-label="预设名称"
+                  disabled={lock}
                   value={presetName}
                   placeholder="新预设名称"
                   onChange={(e) => setPresetName(e.target.value)}
@@ -543,7 +570,7 @@ export function App() {
                 <button
                   className="button small"
                   disabled={lock || Boolean(formError)}
-                  onClick={savePreset}
+                  onClick={() => void savePreset()}
                 >
                   保存
                 </button>

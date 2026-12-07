@@ -186,6 +186,13 @@ try {
   });
   await setValue('input[aria-label="预设名称"]', 'gui-test');
   await click('保存');
+  await until(
+    () =>
+      page.evaluate(() =>
+        Boolean(document.querySelector('select[aria-label="载入预设"] option[value="gui-test"]')),
+      ),
+    '保存预设',
+  );
   await setValue('input[aria-label="标题"]', 'temporary');
   await setValue('select[aria-label="载入预设"]', 'gui-test');
   await until(

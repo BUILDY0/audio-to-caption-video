@@ -312,6 +312,9 @@ textarea {
 .preset-save input {
   flex: 1;
 }
+.preset-save .button {
+  flex: 0 0 auto;
+}
 .settings-tabs {
   position: sticky;
   top: 0;

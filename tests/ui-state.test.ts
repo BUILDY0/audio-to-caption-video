@@ -7,6 +7,7 @@ import {
   backendModel,
   transcriptionProblem,
   draftSignature,
+  presetImageUrls,
   formatDuration,
   totalDurationMs,
   videoFileName,
@@ -201,5 +202,18 @@ describe('任务详情展示辅助函数', () => {
         createdAt: '2026-03-04T05:06:07.000Z',
       }),
     ).toBe('demo2_' + stamp('2026-03-04T05:06:07.000Z') + '.mp4');
+  });
+  it('覆盖预设时保留其他预设的图片地址', () => {
+    const presets = {
+      A: { ...defaultForm, bgImage: '/presets/bg.png', titleImage: null },
+      B: { ...defaultForm, bgImage: null, titleImage: '/presets/title.png' },
+      C: { ...defaultForm, bgImage: '/media/old.png', titleImage: '/presets/title.png' },
+    };
+    expect(presetImageUrls(presets, 'A')).toEqual([
+      '/presets/title.png',
+      '/media/old.png',
+      '/presets/title.png',
+    ]);
+    expect(presetImageUrls(presets)).toContain('/presets/bg.png');
   });
 });

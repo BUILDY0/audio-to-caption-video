@@ -12,6 +12,7 @@ export default defineConfig({
       // Do not proxy /api.ts: that is the GUI's own JavaScript module.
       '/api/': 'http://127.0.0.1:3001',
       '/media': 'http://127.0.0.1:3001',
+      '/presets': 'http://127.0.0.1:3001',
       '/outputs': 'http://127.0.0.1:3001',
     },
   },

@@ -5,8 +5,9 @@ import path from 'node:path';
 import { access } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
-import { ROOT, UPLOADS, OUT, initPaths } from './paths';
+import { ROOT, UPLOADS, PRESETS, OUT, initPaths } from './paths';
 import { loadAssets, saveUpload } from './assets';
+import { loadPresetAssets, queuePresetSave } from './presets';
 import { batchQueue } from './batch';
 import { studioManager } from './studio';
 import { modelManager } from './models/manager';
@@ -24,9 +25,15 @@ const batchSchema = z.object({
     .max(100),
   settings: formSchema,
 });
+const presetAssetSchema = z.object({
+  settings: z.unknown(),
+  keep: z.array(z.string().max(500)).max(1000).default([]),
+  replace: z.array(z.string().max(500)).max(1000).default([]),
+});
 export async function buildApp() {
   await initPaths();
   await loadAssets();
+  await loadPresetAssets();
   await batchQueue.load();
   await ensureDemo();
   const app = Fastify({ logger: true, bodyLimit: 4 * 1024 * 1024 });
@@ -39,7 +46,7 @@ export async function buildApp() {
       if (origin && !/^http:\/\/(localhost|127\.0\.0\.1):(5173|3001)$/.test(origin))
         return reply.code(403).send({ error: '拒绝非本机页面请求' });
     }
-    if (req.url.startsWith('/media/') || req.url.startsWith('/outputs/'))
+    if (/^\/(media|outputs|presets)\//.test(req.url))
       reply.header('Access-Control-Allow-Origin', '*');
   });
   app.setErrorHandler((error, req, reply) => {
@@ -54,6 +61,12 @@ export async function buildApp() {
     root: UPLOADS,
     prefix: '/media/',
     decorateReply: true,
+    list: false,
+  });
+  await app.register(fastifyStatic, {
+    root: PRESETS,
+    prefix: '/presets/',
+    decorateReply: false,
     list: false,
   });
   await app.register(fastifyStatic, {
@@ -101,6 +114,10 @@ export async function buildApp() {
     }
     if (!uploaded.length) throw new Error('没有收到文件');
     return { assets: uploaded };
+  });
+  app.post('/api/presets/assets', async (req) => {
+    const { settings, keep, replace } = presetAssetSchema.parse(req.body);
+    return { settings: await queuePresetSave(settings, keep, replace) };
   });
   app.get('/api/batch', async () => ({ jobs: batchQueue.jobs }));
   app.post('/api/batch', async (req) => ({ jobs: batchQueue.submit(batchSchema.parse(req.body)) }));

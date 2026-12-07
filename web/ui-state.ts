@@ -91,6 +91,13 @@ export function bytes(value: number | null) {
 }
 export const draftSignature = (settings: FormSettings, lines: Caption[]) =>
   JSON.stringify({ settings: formSchema.parse(settings), lines });
+// Preset image URLs that must survive server-side pruning of copied preset assets.
+export function presetImageUrls(presets: Record<string, FormSettings>, exclude?: string) {
+  return Object.entries(presets)
+    .filter(([name]) => name !== exclude)
+    .flatMap(([, settings]) => [settings.bgImage, settings.titleImage])
+    .filter((url): url is string => Boolean(url));
+}
 export function hasAsrChanges(job: Job, settings: FormSettings) {
   const source = job.transcriptionConfig ?? job.settings;
   return (['backend', 'modelId', 'language', 'speechStartSec'] as const).some(

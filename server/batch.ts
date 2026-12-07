@@ -12,7 +12,8 @@ import {
 } from '../src/schema';
 import { toSrt, validateTimeline } from '../src/caption-utils';
 import { preserveAsrCaptions } from '../src/asr-captions';
-import { getAsset, safeOutputName, assets } from './assets';
+import { getAsset, safeOutputName } from './assets';
+import { isKnownImageUrl } from './presets';
 import { normalizeAudio, trimForAsr } from './audio';
 import { selectAdapter, cpuAdapter } from './asr/router';
 import { gpuGate } from './asr/serial-gate';
@@ -68,10 +69,7 @@ function getTranscriptionConfig(settings: FormSettings) {
 }
 function validateSettings(settings: FormSettings) {
   for (const key of ['bgImage', 'titleImage'] as const) {
-    if (
-      settings[key] &&
-      !Array.from(assets.values()).some((a) => a.kind === 'image' && a.url === settings[key])
-    )
+    if (settings[key] && !isKnownImageUrl(settings[key]))
       throw new Error((key === 'bgImage' ? '背景图片' : '标题图片') + '必须先通过本机上传');
   }
   if (settings.modelId.endsWith('.en') && !['en', 'auto'].includes(settings.language))

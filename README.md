@@ -49,6 +49,9 @@ npm run dev
 | npm run smoke            | 服务运行时执行：公开样本、CPU三任务、校对及视频解码                 |
 | npm run test:e2e         | 3001生产GUI完整交互回归；会创建测试任务和输出                  |
 | npm run check:repository | 提交前检查已跟踪/暂存文件，拦截个人数据、凭据和大文件                 |
+| npm run clean            | 预览待清理的上传素材和生成产物；追加 `-- --apply` 才删除              |
+| npm run clean:uploads    | 只处理 `.data/uploads/`；追加 `-- --apply` 删除，`-- --all` 连任务引用一起删 |
+| npm run clean:outputs    | 只处理 `out/`；追加 `-- --apply` 删除，`-- --all` 连任务引用一起删      |
 
 **只想使用，不需要热更新：**
 
@@ -84,6 +87,7 @@ npm run server
 - 新批次和任务草稿独立；保存/渲染分离，旧成片不覆盖；ASR参数改变需重新转录。
 - 「渲染」选项卡可调视频编码（H.264/H.265）、CRF画质、编码预设、音频编码与码率、抓帧质量、像素格式、渲染线程和任务并发；只影响服务端Remotion出片，不改变实时预览，调整后需重新渲染任务。完整字段、组合约束、推荐组合与排错见 [渲染设置](docs/RENDER-SETTINGS.md)。
 - 「Remotion 工作台」按需启动3002并加载当前预览；**工作台修改不自动写回队列任务**。
+- 预设保存在浏览器 `localStorage` 的 `acv-presets`，不自动跨设备同步。保存预设时服务端会把引用的标题图/背景图复制到新的 **.data/presets/&lt;UUID&gt;/** 文件夹，并把预设里的图片地址改为 `/presets/…`；清理上传素材不会让预设图片失效。覆盖预设可通过「覆盖已有预设」下拉直接选名字，旧副本在没有其他预设引用时自动删除。
 
 ## 5. 忽略名单与个人数据
 
@@ -97,7 +101,9 @@ npm run server
 
 提交范围：源码、维护中的测试/脚本、当前文档、lockfile、公开且有许可证的字体。**忽略不等于删除**，本地个人资料/历史任务/成片仍保留。
 
-模型缓存默认在项目内 **.cache/audio-caption-tool/**（ggml、CT2 模型与 whisper.cpp 引擎），Hugging Face 下载缓存在 **.cache/huggingface/**；两者都被 `.gitignore` 的 `/.cache/` 规则排除，不进 Git，也不占用 C 盘；新机器重新下载即可。不要把旧机器 .data/、.workbuddy/ 或个人音频复制进提交。浏览器预设在localStorage，不自动跨设备同步。
+清理本地数据（先停止 `npm run dev` / `npm run server`）：`npm run clean` 默认只预览，追加 `-- --apply` 才删除；`npm run clean:uploads -- --apply` 只清上传文件并同步精简 `.data/assets.json`，`npm run clean:outputs -- --apply` 只清 `out/`。默认保留 `jobs.json` 仍引用的音频、图片与成片，需要彻底清空时追加 `-- --all`（相关任务的下载/重试会失效）。**`.data/presets/` 的预设素材副本永远不清理**，删除预设图片请在 GUI 覆盖预设。
+
+模型缓存默认在项目内 **.cache/audio-caption-tool/**（ggml、CT2 模型与 whisper.cpp 引擎），Hugging Face 下载缓存在 **.cache/huggingface/**；两者都被 `.gitignore` 的 `/.cache/` 规则排除，不进 Git，也不占用 C 盘；新机器重新下载即可。不要把旧机器 .data/、.workbuddy/ 或个人音频复制进提交；预设图片副本在 `.data/` 内，同样只属于本机。
 
 ## 6. 常见问题
 

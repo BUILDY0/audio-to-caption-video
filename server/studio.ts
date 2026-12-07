@@ -5,7 +5,7 @@ import { access, mkdir, writeFile, rename } from 'node:fs/promises';
 import { videoPropsSchema, type VideoProps } from '../src/schema';
 import { validateTimeline } from '../src/caption-utils';
 import { ROOT, DATA, UPLOADS, API_ORIGIN } from './paths';
-import { assets } from './assets';
+import { isKnownImageUrl } from './presets';
 const PORT = 3002;
 export const STUDIO_URL = 'http://localhost:' + PORT + '/Audiogram';
 export function normalizeStudioProps(raw: unknown): VideoProps {
@@ -17,8 +17,7 @@ export function normalizeStudioProps(raw: unknown): VideoProps {
   for (const key of ['titleImage', 'bgImage'] as const) {
     if (!props[key]) continue;
     const absolute = new URL(props[key]!, API_ORIGIN).href;
-    if (!Array.from(assets.values()).some((a) => a.kind === 'image' && a.url === absolute))
-      throw new Error('工作台图片必须来自本机上传');
+    if (!isKnownImageUrl(absolute)) throw new Error('工作台图片必须来自本机上传或预设素材');
     props[key] = absolute;
   }
   validateTimeline(props.lines, props.durationMs);
