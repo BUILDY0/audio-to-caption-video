@@ -52,8 +52,8 @@ export function SettingsPanel({
         {(
           [
             ['video', '画面'],
-            ['captions', '字幕'],
             ['asr', '转录'],
+            ['render', '渲染'],
           ] as const
         ).map(([key, label]) => (
           <button
@@ -70,153 +70,201 @@ export function SettingsPanel({
       <fieldset className="settings-body" role="tabpanel" disabled={busy}>
         {tab === 'video' && (
           <>
-            <label className="field">
-              标题
-              <input
-                aria-label="标题"
-                placeholder="留空时使用音频文件名"
-                value={s.title}
-                maxLength={200}
-                onChange={(e) => patch({ title: e.target.value })}
-              />
-            </label>
-            <div className="field-grid">
-              <label className="field">
-                分辨率
-                <select
-                  aria-label="分辨率"
-                  value={custom || !presetSizes.includes(size) ? 'custom' : size}
-                  onChange={(e) => {
-                    setCustom(e.target.value === 'custom');
-                    if (e.target.value !== 'custom') {
-                      const [width, height] = e.target.value.split('x').map(Number);
-                      patch({ width, height });
-                    }
-                  }}
-                >
-                  <option value="1920x1080">1920 × 1080</option>
-                  <option value="1280x720">1280 × 720</option>
-                  <option value="1080x1920">1080 × 1920 · 竖屏</option>
-                  <option value="720x1280">720 × 1280 · 竖屏</option>
-                  <option value="1080x1080">1080 × 1080 · 方形</option>
-                  <option value="custom">自定义</option>
-                </select>
-              </label>
-              <label className="field">
-                帧率
-                <select
-                  aria-label="帧率"
-                  value={s.fps}
-                  onChange={(e) => patch({ fps: Number(e.target.value) })}
-                >
-                  {[15, 24, 25, 30, 50, 60].map((n) => (
-                    <option key={n} value={n}>
-                      {n} fps
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
-            {(custom || !presetSizes.includes(size)) && (
+            <section className="settings-group">
+              <h3 className="settings-group-title">基础</h3>
               <div className="field-grid">
                 <label className="field">
-                  宽度 / px
-                  <input
-                    aria-label="画布宽度"
-                    type="number"
-                    min={320}
-                    max={3840}
-                    step={2}
-                    value={s.width}
-                    onChange={(e) => patch({ width: Number(e.target.value) })}
-                  />
+                  分辨率
+                  <select
+                    aria-label="分辨率"
+                    value={custom || !presetSizes.includes(size) ? 'custom' : size}
+                    onChange={(e) => {
+                      setCustom(e.target.value === 'custom');
+                      if (e.target.value !== 'custom') {
+                        const [width, height] = e.target.value.split('x').map(Number);
+                        patch({ width, height });
+                      }
+                    }}
+                  >
+                    <option value="1920x1080">1920 × 1080</option>
+                    <option value="1280x720">1280 × 720</option>
+                    <option value="1080x1920">1080 × 1920 · 竖屏</option>
+                    <option value="720x1280">720 × 1280 · 竖屏</option>
+                    <option value="1080x1080">1080 × 1080 · 方形</option>
+                    <option value="custom">自定义</option>
+                  </select>
                 </label>
                 <label className="field">
-                  高度 / px
-                  <input
-                    aria-label="画布高度"
-                    type="number"
-                    min={320}
-                    max={3840}
-                    step={2}
-                    value={s.height}
-                    onChange={(e) => patch({ height: Number(e.target.value) })}
-                  />
+                  帧率
+                  <select
+                    aria-label="帧率"
+                    value={s.fps}
+                    onChange={(e) => patch({ fps: Number(e.target.value) })}
+                  >
+                    {[15, 24, 25, 30, 50, 60].map((n) => (
+                      <option key={n} value={n}>
+                        {n} fps
+                      </option>
+                    ))}
+                  </select>
                 </label>
-                <p className="help span-two">宽高为 320–3840 的偶数。</p>
               </div>
-            )}
-            <div className="asset-field">
-              <div>
-                <span>标题图片</span>
-                <small>{s.titleImage ? '已设置 · 保持比例、圆角' : '可选'}</small>
-              </div>
-              {s.titleImage && <img src={localUrl(s.titleImage)} alt="当前标题图片" />}
-              <button
-                disabled={busy}
-                className="button small"
-                onClick={() => titleInput.current?.click()}
-              >
-                {s.titleImage ? '更换' : '上传'}
-              </button>
-              {s.titleImage && (
+              {(custom || !presetSizes.includes(size)) && (
+                <div className="field-grid">
+                  <label className="field">
+                    宽度 / px
+                    <input
+                      aria-label="画布宽度"
+                      type="number"
+                      min={320}
+                      max={3840}
+                      step={2}
+                      value={s.width}
+                      onChange={(e) => patch({ width: Number(e.target.value) })}
+                    />
+                  </label>
+                  <label className="field">
+                    高度 / px
+                    <input
+                      aria-label="画布高度"
+                      type="number"
+                      min={320}
+                      max={3840}
+                      step={2}
+                      value={s.height}
+                      onChange={(e) => patch({ height: Number(e.target.value) })}
+                    />
+                  </label>
+                  <p className="help span-two">宽高为 320–3840 的偶数。</p>
+                </div>
+              )}
+              <div className="asset-field">
+                <div>
+                  <span>背景图片</span>
+                  <small>{s.bgImage ? '满画布铺设' : '可选 · 默认纯色'}</small>
+                </div>
+                {s.bgImage && <img src={localUrl(s.bgImage)} alt="当前背景图片" />}
                 <button
                   disabled={busy}
-                  className="text-button"
-                  aria-label="移除标题图片"
-                  onClick={() => patch({ titleImage: null })}
+                  className="button small"
+                  onClick={() => backgroundInput.current?.click()}
                 >
-                  移除
+                  {s.bgImage ? '更换' : '上传'}
                 </button>
-              )}
-            </div>
-            <div className="asset-field">
-              <div>
-                <span>背景图片</span>
-                <small>{s.bgImage ? '满画布铺设' : '可选 · 默认纯色'}</small>
+                {s.bgImage && (
+                  <button
+                    disabled={busy}
+                    className="text-button"
+                    aria-label="取消使用背景图片"
+                    onClick={() => patch({ bgImage: null })}
+                  >
+                    移除
+                  </button>
+                )}
               </div>
-              {s.bgImage && <img src={localUrl(s.bgImage)} alt="当前背景图片" />}
-              <button
-                disabled={busy}
-                className="button small"
-                onClick={() => backgroundInput.current?.click()}
-              >
-                {s.bgImage ? '更换' : '上传'}
-              </button>
-              {s.bgImage && (
-                <button
-                  disabled={busy}
-                  className="text-button"
-                  aria-label="取消使用背景图片"
-                  onClick={() => patch({ bgImage: null })}
-                >
-                  移除
-                </button>
-              )}
-            </div>
-            <div className="color-grid">
-              {(
-                [
-                  ['backgroundColor', '背景色'],
-                  ['titleColor', '标题色'],
-                ] as const
-              ).map(([key, label]) => (
-                <label className="color-field" key={key}>
+              <div className="color-grid">
+                <label className="color-field">
                   <input
-                    aria-label={label}
+                    aria-label="背景色"
                     type="color"
-                    value={s[key]}
-                    onChange={(e) => patch({ [key]: e.target.value })}
+                    value={s.backgroundColor}
+                    onChange={(e) => patch({ backgroundColor: e.target.value })}
                   />
                   <span>
-                    {label}
-                    <small>{s[key].toUpperCase()}</small>
+                    背景色
+                    <small>{s.backgroundColor.toUpperCase()}</small>
                   </span>
                 </label>
-              ))}
-            </div>
-            <details className="advanced">
-              <summary>波形设置</summary>
+              </div>
+            </section>
+            <section className="settings-group">
+              <h3 className="settings-group-title">头部设置</h3>
+              <label className="field">
+                标题
+                <input
+                  aria-label="标题"
+                  placeholder="留空时使用音频文件名"
+                  value={s.title}
+                  maxLength={200}
+                  onChange={(e) => patch({ title: e.target.value })}
+                />
+              </label>
+              <div className="asset-field">
+                <div>
+                  <span>标题图片</span>
+                  <small>{s.titleImage ? '已设置 · 保持比例、圆角' : '可选'}</small>
+                </div>
+                {s.titleImage && <img src={localUrl(s.titleImage)} alt="当前标题图片" />}
+                <button
+                  disabled={busy}
+                  className="button small"
+                  onClick={() => titleInput.current?.click()}
+                >
+                  {s.titleImage ? '更换' : '上传'}
+                </button>
+                {s.titleImage && (
+                  <button
+                    disabled={busy}
+                    className="text-button"
+                    aria-label="移除标题图片"
+                    onClick={() => patch({ titleImage: null })}
+                  >
+                    移除
+                  </button>
+                )}
+              </div>
+              <div className="color-grid">
+                <label className="color-field">
+                  <input
+                    aria-label="标题色"
+                    type="color"
+                    value={s.titleColor}
+                    onChange={(e) => patch({ titleColor: e.target.value })}
+                  />
+                  <span>
+                    标题色
+                    <small>{s.titleColor.toUpperCase()}</small>
+                  </span>
+                </label>
+              </div>
+            </section>
+            <section className="settings-group">
+              <h3 className="settings-group-title">文字稿设置</h3>
+              <div className="color-grid">
+                {(
+                  [
+                    ['highlightColor', '字幕当前行'],
+                    ['captionColor', '字幕上下文'],
+                  ] as const
+                ).map(([key, label]) => (
+                  <label className="color-field" key={key}>
+                    <input
+                      type="color"
+                      aria-label={label + '颜色'}
+                      value={s[key]}
+                      onChange={(e) => patch({ [key]: e.target.value })}
+                    />
+                    <span>
+                      {label}
+                      <small>{s[key].toUpperCase()}</small>
+                    </span>
+                  </label>
+                ))}
+              </div>
+              <p className="help">
+                当前行固定在文字稿区上方 40%，长句自动换行、上下滚动并渐隐；保留模型分段与时间戳，不自动拆句。
+              </p>
+              <details className="advanced">
+                <summary>字体说明</summary>
+                <p className="help">
+                  标题 / 字幕：Source Sans 3；中文：Noto Sans SC；时间数字：IBM Plex
+                  Mono。字体已本地打包。
+                </p>
+              </details>
+            </section>
+            <section className="settings-group">
+              <h3 className="settings-group-title">底部设置</h3>
+              <div className="settings-subtitle">波形</div>
               <label className="field">
                 样式
                 <select
@@ -275,42 +323,45 @@ export function SettingsPanel({
                   />
                 </label>
               ))}
-            </details>
-          </>
-        )}
-        {tab === 'captions' && (
-          <>
-            <div className="color-grid">
-              {(
-                [
-                  ['highlightColor', '当前行'],
-                  ['captionColor', '上下文'],
-                ] as const
-              ).map(([key, label]) => (
-                <label className="color-field" key={key}>
+              <div className="settings-subtitle">倒计时数字</div>
+              <label className="checkbox">
+                <input
+                  type="checkbox"
+                  aria-label="显示倒计时数字"
+                  checked={s.showRemainingTime}
+                  onChange={(e) => patch({ showRemainingTime: e.target.checked })}
+                />
+                显示剩余时间
+              </label>
+              <label className="checkbox">
+                <input
+                  type="checkbox"
+                  aria-label="倒计时数字颜色跟随字幕色"
+                  checked={s.remainingTimeColor === null}
+                  onChange={(e) =>
+                    patch({ remainingTimeColor: e.target.checked ? null : s.captionColor })
+                  }
+                />
+                颜色跟随字幕色
+              </label>
+              {s.remainingTimeColor !== null && (
+                <label className="color-field">
                   <input
+                    aria-label="倒计时数字颜色"
                     type="color"
-                    aria-label={label + '颜色'}
-                    value={s[key]}
-                    onChange={(e) => patch({ [key]: e.target.value })}
+                    value={s.remainingTimeColor}
+                    onChange={(e) => patch({ remainingTimeColor: e.target.value })}
                   />
                   <span>
-                    {label}
-                    <small>{s[key].toUpperCase()}</small>
+                    倒计时数字颜色
+                    <small>{s.remainingTimeColor.toUpperCase()}</small>
                   </span>
                 </label>
-              ))}
-            </div>
-            <p className="help">
-              当前行固定在文字稿区上方 40%，长句自动换行、上下滚动并渐隐；保留模型分段与时间戳，不自动拆句。
-            </p>
-            <details className="advanced">
-              <summary>字体说明</summary>
+              )}
               <p className="help">
-                标题 / 字幕：Source Sans 3；中文：Noto Sans SC；时间数字：IBM Plex
-                Mono。字体已本地打包。
+                数字使用 IBM Plex Mono 等宽数字，字号随画布尺寸自动计算；关闭后波形占满底部区域。
               </p>
-            </details>
+            </section>
           </>
         )}
         {tab === 'asr' && (
@@ -430,37 +481,7 @@ export function SettingsPanel({
               英文可用 .en 模型，其他语言请选择多语言模型。起点仅影响转录，不裁掉成片音轨。
             </p>
             <details className="advanced">
-              <summary>运行设置与环境检测</summary>
-              <div className="field-grid">
-                <label className="field">
-                  任务并发
-                  <select
-                    aria-label="任务并发"
-                    value={s.jobConcurrency}
-                    onChange={(e) => patch({ jobConcurrency: Number(e.target.value) })}
-                  >
-                    {[1, 2].map((n) => (
-                      <option key={n} value={n}>
-                        {n}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="field">
-                  渲染线程
-                  <select
-                    aria-label="渲染线程"
-                    value={s.renderConcurrency}
-                    onChange={(e) => patch({ renderConcurrency: Number(e.target.value) })}
-                  >
-                    {Array.from({ length: 8 }, (_, i) => i + 1).map((n) => (
-                      <option key={n} value={n}>
-                        {n}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </div>
+              <summary>环境检测</summary>
               <p className="help">
                 CPU 引擎：{backend?.cpuEngineInstalled ? '已安装' : '首次转录时安装'}；GPU：
                 {backend?.gpu ? '可用' : '不可用'}。
@@ -470,6 +491,186 @@ export function SettingsPanel({
                 刷新环境检测
               </button>
             </details>
+          </>
+        )}
+        {tab === 'render' && (
+          <>
+            <div className="field-grid">
+              <label className="field">
+                视频编码
+                <select
+                  aria-label="视频编码"
+                  value={s.codec}
+                  onChange={(e) =>
+                    patch({
+                      codec: e.target.value as FormSettings['codec'],
+                      ...(e.target.value === 'h265' ? { audioCodec: 'aac' as const } : {}),
+                    })
+                  }
+                >
+                  <option value="h264">H.264 · 兼容性最好</option>
+                  <option value="h265">H.265 · 体积更小</option>
+                </select>
+              </label>
+              <label className="field">
+                音频编码
+                <select
+                  aria-label="音频编码"
+                  value={s.codec === 'h265' ? 'aac' : s.audioCodec}
+                  disabled={s.codec === 'h265'}
+                  onChange={(e) =>
+                    patch({ audioCodec: e.target.value as FormSettings['audioCodec'] })
+                  }
+                >
+                  <option value="aac">AAC</option>
+                  <option value="mp3">MP3</option>
+                </select>
+              </label>
+            </div>
+            <label className="range-field">
+              <span>
+                画质 CRF
+                <output>{s.crf}</output>
+              </span>
+              <input
+                aria-label="画质 CRF"
+                type="range"
+                min={15}
+                max={35}
+                step={1}
+                value={s.crf}
+                onChange={(e) => patch({ crf: Number(e.target.value) })}
+              />
+            </label>
+            <p className="help">
+              数值越小画质越好、体积越大；18 为默认，常用 18–28。H.265 建议从 23 起，且编码更慢。
+            </p>
+            <div className="field-grid">
+              <label className="field">
+                编码预设
+                <select
+                  aria-label="编码预设"
+                  value={s.x264Preset}
+                  disabled={s.codec !== 'h264'}
+                  onChange={(e) =>
+                    patch({ x264Preset: e.target.value as FormSettings['x264Preset'] })
+                  }
+                >
+                  {(
+                    [
+                      ['ultrafast', '最快'],
+                      ['superfast', '超快'],
+                      ['veryfast', '很快'],
+                      ['faster', '快 · 默认'],
+                      ['fast', '较快'],
+                      ['medium', '均衡'],
+                      ['slow', '慢 · 更小'],
+                      ['slower', '更慢'],
+                      ['veryslow', '最慢'],
+                      ['placebo', '极慢 · 收益极小'],
+                    ] as const
+                  ).map(([value, label]) => (
+                    <option key={value} value={value}>
+                      {value} · {label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="field">
+                音频码率
+                <select
+                  aria-label="音频码率"
+                  value={s.audioBitrateKbps ?? ''}
+                  onChange={(e) =>
+                    patch({ audioBitrateKbps: e.target.value ? Number(e.target.value) : null })
+                  }
+                >
+                  <option value="">自动</option>
+                  {[96, 128, 192, 256, 320].map((n) => (
+                    <option key={n} value={n}>
+                      {n} kbps
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            <label className="range-field">
+              <span>
+                抓帧质量
+                <output>{s.jpegQuality}</output>
+              </span>
+              <input
+                aria-label="抓帧质量"
+                type="range"
+                min={50}
+                max={100}
+                step={5}
+                value={s.jpegQuality}
+                onChange={(e) => patch({ jpegQuality: Number(e.target.value) })}
+              />
+            </label>
+            <p className="help">
+              浏览器逐帧截图的 JPEG 质量：越高字幕边缘越锐利，渲染也越慢；编码预设仅对 H.264 生效。
+            </p>
+            <div className="field-grid">
+              <label className="field">
+                渲染线程
+                <select
+                  aria-label="渲染线程"
+                  value={s.renderConcurrency}
+                  onChange={(e) => patch({ renderConcurrency: Number(e.target.value) })}
+                >
+                  {Array.from({ length: 8 }, (_, i) => i + 1).map((n) => (
+                    <option key={n} value={n}>
+                      {n}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="field">
+                任务并发
+                <select
+                  aria-label="任务并发"
+                  value={s.jobConcurrency}
+                  onChange={(e) => patch({ jobConcurrency: Number(e.target.value) })}
+                >
+                  {[1, 2].map((n) => (
+                    <option key={n} value={n}>
+                      {n}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            <p className="help">
+              线程数按机器核心数调整（默认 min(8, 核心数 / 2)）；任务并发控制同时处理的音频数量。
+            </p>
+            <details className="advanced">
+              <summary>高级编码设置</summary>
+              <label className="field">
+                像素格式
+                <select
+                  aria-label="像素格式"
+                  value={s.pixelFormat}
+                  onChange={(e) =>
+                    patch({ pixelFormat: e.target.value as FormSettings['pixelFormat'] })
+                  }
+                >
+                  <option value="yuv420p">yuv420p · 兼容性最好</option>
+                  <option value="yuv422p">yuv422p · 色度更细</option>
+                  <option value="yuv444p">yuv444p · 文字更锐利</option>
+                  <option value="yuv420p10le">yuv420p10le · 10-bit</option>
+                  <option value="yuv422p10le">yuv422p10le · 10-bit 422</option>
+                  <option value="yuv444p10le">yuv444p10le · 10-bit 444</option>
+                </select>
+              </label>
+              <p className="help">
+                非默认像素格式（尤其 10-bit / 4:4:4）在部分播放器或设备上无法播放；出片前先小样验证。
+              </p>
+            </details>
+            <p className="help">
+              以上参数只作用于服务端 Remotion 出片，不改变实时预览；调整后需要重新渲染任务才生效。
+            </p>
           </>
         )}
       </fieldset>

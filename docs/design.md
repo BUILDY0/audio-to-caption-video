@@ -15,7 +15,7 @@ src/schema.ts定义参数和默认值；前端、后端、预览和工作台共�
 | server/asr/      | CPU/GPU适配、可用性探测、回退、GPU转录串行锁            |
 | server/models/   | 注册表、模型下载进度、完整性校验、ggml/CT2隔离          |
 | server/batch.ts  | 状态机、暂停校对、持久化、取消和重渲染                  |
-| server/render.ts | bundle复用、composition选择、MP4和静帧                  |
+| server/render.ts | bundle复用、composition选择、编码参数归一化、MP4和静帧    |
 | server/studio.ts | 本机工作台按需启动、当前props快照热更新                 |
 | scripts/         | 维护中的启动、自检、公开样本烟测/E2E和提交检查          |
 
@@ -23,7 +23,11 @@ src/schema.ts定义参数和默认值；前端、后端、预览和工作台共�
 
 ASR输入可以从speechStartSec裁剪，适配器在模型时间上加回偏移；成片仍使用完整音轨。sourceCaptions保留原模型片段，校对可以改文字/时间，但恢复原片段必须明确确认。模型segment不保证完整语法一句。
 
-默认1920×1080/30fps，支持横竖/方形及偶数自定义分辨率。标题图片＋标题、中部transcript、底部波形＋剩余时间；字幕为自动换行的连续段落流，当前行（首句前为即将播放行）固定在文字稿区顶部40%，切换按实际段落高度整列缓动上滚，上下边缘用遮罩渐隐，可见行数由可用高度决定。字体由public/fonts本地加载，加载完成后再测高和渲染；字号固定不参与缩放，也不改变模型分段。
+默认1920×1080/30fps，支持横竖/方形及偶数自定义分辨率。标题图片＋标题、中部transcript、底部波形＋剩余时间；字幕为自动换行的连续段落流，当前行（首句前为即将播放行）固定在文字稿区顶部40%，切换按实际段落高度整列缓动上滚，上下边缘用遮罩渐隐，可见行数由可用高度决定。字体由public/fonts本地加载，加载完成后再测高和渲染；字号固定不参与缩放，也不改变模型分段。GUI「画面」按基础/头部设置/文字稿设置/底部设置四组组织；剩余时间数字可隐藏，颜色默认跟随字幕色（null），也可独立配置。
+
+## 渲染参数
+
+FormSettings中的渲染字段（codec、crf、x264Preset、audioCodec、audioBitrateKbps、jpegQuality、pixelFormat、renderConcurrency）只在服务端renderMedia生效，不进入VideoProps，实时预览、工作台和字幕时间轴不受影响；旧任务和旧预设由zod默认值补齐。输出固定为.mp4，因此不暴露会改变容器或帧范围的选项；H.265只接受aac且不支持x264Preset，由encodingOptionsFrom归一化互斥组合，避免Remotion在渲染中途报错。任务并发与渲染线程同属队列性能项，集中在「渲染」选项卡。字段取值、组合约束与推荐组合见 [渲染设置](RENDER-SETTINGS.md)。
 
 ## 队列和草稿
 

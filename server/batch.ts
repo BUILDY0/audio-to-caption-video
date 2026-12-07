@@ -17,7 +17,7 @@ import { normalizeAudio, trimForAsr } from './audio';
 import { selectAdapter, cpuAdapter } from './asr/router';
 import { gpuGate } from './asr/serial-gate';
 import { getModel, isModelInstalled } from './models/manager';
-import { renderVideo } from './render';
+import { renderVideo, encodingOptionsFrom } from './render';
 import { DATA, UPLOADS, OUT, API_ORIGIN } from './paths';
 export type JobStatus =
   | 'pending'
@@ -429,6 +429,7 @@ export class BatchQueue extends EventEmitter {
     await this.services.renderVideo(props, path.join(OUT, job.stem + '.mp4'), {
       signal,
       concurrency: job.settings.renderConcurrency,
+      encoding: encodingOptionsFrom(job.settings),
       onProgress: (p) => this.update(job, { progress: Math.round(42 + p * 57) }),
     });
     signal.throwIfAborted();

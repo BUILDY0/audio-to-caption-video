@@ -28,6 +28,9 @@ export const videoPropsSchema = z.object({
   backgroundColor: zColor().default('#101827'),
   highlightColor: zColor().default('#a3e635'),
   captionColor: zColor().default('#f8fafc'),
+  // null keeps the remaining-time digits in sync with captionColor.
+  remainingTimeColor: zColor().nullable().default(null),
+  showRemainingTime: z.boolean().default(true),
   waveformType: z.preprocess(
     (v) => (v === 'none' ? 'voicenote' : v),
     z.enum(['voicenote', 'reactive']).default('voicenote'),
@@ -50,6 +53,43 @@ export type VideoProps = z.infer<typeof videoPropsSchema>;
 export const defaultRenderConcurrency = (cores: number) =>
   Math.round(Math.min(8, Math.max(1, cores / 2)));
 const browserCores = typeof navigator !== 'undefined' ? navigator.hardwareConcurrency || 4 : 4;
+// Remotion renderMedia knobs. Kept out of videoPropsSchema so the browser preview
+// and Studio never receive encoder-only settings; zod strips them on parse.
+export const renderSettingsSchema = z.object({
+  codec: z.enum(['h264', 'h265']).default('h264'),
+  crf: z.number().int().min(1).max(51).default(18),
+  // Full x264PresetOptions list from @remotion/renderer.
+  x264Preset: z
+    .enum([
+      'ultrafast',
+      'superfast',
+      'veryfast',
+      'faster',
+      'fast',
+      'medium',
+      'slow',
+      'slower',
+      'veryslow',
+      'placebo',
+    ])
+    .default('faster'),
+  audioCodec: z.enum(['aac', 'mp3']).default('aac'),
+  audioBitrateKbps: z.number().int().min(32).max(512).nullable().default(null),
+  jpegQuality: z.number().int().min(0).max(100).default(80),
+  // validPixelFormats minus yuva420p (vp8/vp9 only) and yuva444p10le (alpha
+  // requires PNG intermediate frames, while this tool uses the default JPEG).
+  pixelFormat: z
+    .enum([
+      'yuv420p',
+      'yuv422p',
+      'yuv444p',
+      'yuv420p10le',
+      'yuv422p10le',
+      'yuv444p10le',
+    ])
+    .default('yuv420p'),
+});
+export type RenderSettings = z.infer<typeof renderSettingsSchema>;
 export const formSchema = videoPropsSchema
   .omit({ audioSrc: true, durationMs: true, lines: true })
   .extend({
@@ -68,7 +108,8 @@ export const formSchema = videoPropsSchema
       .min(1)
       .max(8)
       .default(defaultRenderConcurrency(browserCores)),
-  });
+  })
+  .merge(renderSettingsSchema);
 export type FormSettings = z.infer<typeof formSchema>;
 export const defaultForm = formSchema.parse({});
 export const demoProps: VideoProps = videoPropsSchema.parse({

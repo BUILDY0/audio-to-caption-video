@@ -195,7 +195,7 @@ export function App() {
     const settings = formSchema.parse({ ...job.settings, title: job.title }),
       lines = job.props?.lines.map((line) => ({ ...line })) ?? [];
     setEditor({ jobId: job.id, settings, lines, baseline: draftSignature(settings, lines) });
-    setTab(caption ? 'captions' : 'video');
+    setTab('video');
     if (caption && job.props) setCaptionSnapshot(lines.map((line) => ({ ...line })));
   }
   async function upload(files: File[], target: 'audio' | 'title' | 'background' = 'audio') {

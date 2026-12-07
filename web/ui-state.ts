@@ -14,7 +14,7 @@ export type Model = {
   };
 };
 export type Backend = { cpu: boolean; gpu: boolean; reason: string; cpuEngineInstalled: boolean };
-export type SettingsTab = 'video' | 'captions' | 'asr';
+export type SettingsTab = 'video' | 'asr' | 'render';
 export type JobFilter = 'all' | 'active' | 'review' | 'done' | 'error';
 export const jobLabels: Record<Job['status'], string> = {
   pending: '排队中',

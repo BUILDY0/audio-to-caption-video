@@ -97,3 +97,23 @@ describe('历史/当前/即将播放字幕', () => {
     expect(roles(lines, 1700).every(([, role]) => role === 'history')).toBe(true);
   });
 });
+describe('倒计时数字配置', () => {
+  it('默认显示且颜色跟随字幕色，旧 props 由默认值补齐', () => {
+    expect(demoProps.remainingTimeColor).toBeNull();
+    expect(demoProps.showRemainingTime).toBe(true);
+    expect(formSchema.parse({}).remainingTimeColor).toBeNull();
+    expect(formSchema.parse({}).showRemainingTime).toBe(true);
+  });
+  it('可独立配色或隐藏，非法颜色被拒绝', () => {
+    const props = videoPropsSchema.parse({
+      ...demoProps,
+      remainingTimeColor: '#ff0000',
+      showRemainingTime: false,
+    });
+    expect(props.remainingTimeColor).toBe('#ff0000');
+    expect(props.showRemainingTime).toBe(false);
+    expect(() =>
+      videoPropsSchema.parse({ ...demoProps, remainingTimeColor: 'not-a-color' }),
+    ).toThrow();
+  });
+});

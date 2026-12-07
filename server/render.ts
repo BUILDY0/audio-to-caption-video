@@ -12,14 +12,31 @@ import {
 import { ROOT } from './paths';
 import {
   defaultRenderConcurrency,
+  renderSettingsSchema,
   videoPropsSchema,
+  type RenderSettings,
   type VideoProps,
 } from '../src/schema';
 
-// x264 defaults to "medium"; "faster" cuts encoder CPU for mostly static caption
-// frames at the cost of a larger file. JPEG stays at the renderer default (80)
-// so subtitle edges do not soften. Measure time/size on the same audio before tuning.
-const ENCODING = { x264Preset: 'faster', jpegQuality: 80 } as const;
+// Normalize UI settings into renderMedia options. h265 does not accept an x264
+// preset (Remotion throws) and only aac fits the .mp4 output, so those two are
+// derived here instead of trusting a possibly stale preset / saved job.
+export function encodingOptionsFrom(settings: RenderSettings) {
+  const codec = settings.codec;
+  return {
+    codec,
+    audioCodec: codec === 'h264' ? settings.audioCodec : ('aac' as const),
+    audioBitrate:
+      settings.audioBitrateKbps === null
+        ? null
+        : (`${settings.audioBitrateKbps}k` as `${number}k`),
+    x264Preset: codec === 'h264' ? settings.x264Preset : null,
+    crf: settings.crf,
+    jpegQuality: settings.jpegQuality,
+    pixelFormat: settings.pixelFormat,
+  };
+}
+export type EncodingOptions = ReturnType<typeof encodingOptionsFrom>;
 
 let bundlePromise: Promise<string> | undefined;
 export function getBundle() {
@@ -50,11 +67,13 @@ export async function renderVideo(
   output: string,
   options: {
     concurrency?: number;
+    encoding?: EncodingOptions;
     signal?: AbortSignal;
     onProgress?: (progress: number) => void;
   } = {},
 ) {
   const inputProps = videoPropsSchema.parse(rawProps);
+  const encoding = options.encoding ?? encodingOptionsFrom(renderSettingsSchema.parse({}));
   const serveUrl = await getBundle();
   options.signal?.throwIfAborted();
   const { cancel, cancelSignal } = makeCancelSignal();
@@ -74,8 +93,7 @@ export async function renderVideo(
         composition,
         serveUrl,
         inputProps,
-        codec: 'h264',
-        audioCodec: 'aac',
+        ...encoding,
         outputLocation: output,
         concurrency: options.concurrency ?? defaultRenderConcurrency(availableParallelism()),
         cancelSignal,
@@ -83,7 +101,6 @@ export async function renderVideo(
         onProgress: ({ progress }) => options.onProgress?.(progress),
         overwrite: false,
         puppeteerInstance: browser,
-        ...ENCODING,
       });
     });
   } finally {

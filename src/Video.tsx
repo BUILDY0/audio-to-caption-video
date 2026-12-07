@@ -126,26 +126,28 @@ export const Video = (props: VideoProps) => {
           <div data-waveform-bars style={{ flex: 1, minWidth: 0, height: '100%' }}>
             <Waveform {...props} />
           </div>
-          <div
-            data-remaining-time
-            style={{
-              width: timeTypography.width,
-              flexShrink: 0,
-              textAlign: 'right',
-              color: props.captionColor,
-              fontFamily: NUMBER_FONT_STACK,
-              fontVariantNumeric: 'tabular-nums lining-nums',
-              fontFeatureSettings: '"tnum" 1, "lnum" 1',
-              letterSpacing: '-0.025em',
-              lineHeight: 1,
-              fontSize: timeTypography.fontSize,
-              fontWeight: 500,
-              opacity: 0.9,
-              whiteSpace: 'nowrap',
-            }}
-          >
-            {remainingTimeLabel(props.durationMs, frame, fps)}
-          </div>
+          {props.showRemainingTime && (
+            <div
+              data-remaining-time
+              style={{
+                width: timeTypography.width,
+                flexShrink: 0,
+                textAlign: 'right',
+                color: props.remainingTimeColor ?? props.captionColor,
+                fontFamily: NUMBER_FONT_STACK,
+                fontVariantNumeric: 'tabular-nums lining-nums',
+                fontFeatureSettings: '"tnum" 1, "lnum" 1',
+                letterSpacing: '-0.025em',
+                lineHeight: 1,
+                fontSize: timeTypography.fontSize,
+                fontWeight: 500,
+                opacity: 0.9,
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {remainingTimeLabel(props.durationMs, frame, fps)}
+            </div>
+          )}
         </div>
       </AbsoluteFill>
       <Audio src={props.audioSrc} />
