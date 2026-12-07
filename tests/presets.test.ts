@@ -15,9 +15,12 @@ const id = (n: string) =>
 const image = id('a') + '.png';
 const stale = id('b') + '.png';
 const kept = id('c') + '.png';
-let sandbox: string, source: string, root: string;
+const cacheRoot = path.join(ROOT, '.cache');
+let sandbox = '', source: string, root: string;
 beforeEach(async () => {
-  sandbox = await mkdtemp(path.join(ROOT, '.cache', 'presets-test-'));
+  // .cache is gitignored, so a clean CI checkout has no parent dir for mkdtemp.
+  await mkdir(cacheRoot, { recursive: true });
+  sandbox = await mkdtemp(path.join(cacheRoot, 'presets-test-'));
   source = path.join(sandbox, 'source');
   root = path.join(sandbox, 'presets');
   await Promise.all([mkdir(source), mkdir(root)]);
@@ -26,7 +29,8 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   presetImages.clear();
-  await rm(sandbox, { recursive: true, force: true });
+  if (sandbox) await rm(sandbox, { recursive: true, force: true });
+  sandbox = '';
 });
 describe('预设图片副本', () => {
   it('仅接受本机预设目录下的 UUID 文件名', () => {
