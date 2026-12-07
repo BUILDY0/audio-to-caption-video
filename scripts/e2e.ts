@@ -308,8 +308,13 @@ try {
   assert.equal(saved.status, 'ready');
   findings.push('字幕时间校验、取消回滚、保存失败不丢草稿、重试保存均正常，保存不自动渲染');
   await click('字幕');
-  await setValue('select[aria-label="已播放行数"]', '3');
-  await setValue('select[aria-label="未播放行数"]', '1');
+  assert(
+    await page.evaluate(
+      () =>
+        !document.querySelector('select[aria-label="已播放行数"]') &&
+        !document.querySelector('select[aria-label="未播放行数"]'),
+    ),
+  );
   await click('转录');
   await setValue('select[aria-label="音频语言"]', 'auto');
   await until(
@@ -347,8 +352,8 @@ try {
   );
   const finished = await getJob(id);
   assert.deepEqual(finished.props!.lines, saved.props!.lines);
-  assert.equal(finished.props!.historyLines, 3);
-  assert.equal(finished.props!.upcomingLines, 1);
+  assert(!('historyLines' in finished.props!));
+  assert(!('upcomingLines' in finished.props!));
   assert.equal(finished.props!.width, 1280);
   assert(
     await page.evaluate(

@@ -59,7 +59,6 @@ export const Video = (props: VideoProps) => {
           padding: layout.padding,
           display: 'flex',
           flexDirection: 'column',
-          gap: layout.gap,
         }}
       >
         <div
@@ -105,7 +104,7 @@ export const Video = (props: VideoProps) => {
             {title}
           </div>
         </div>
-        <div data-video-transcript style={{ flex: 1, minHeight: 0, overflow: 'hidden' }}>
+        <div data-video-transcript style={{ flex: 1, minHeight: 0, overflow: 'hidden', marginTop: 36 * layout.scale, }}>
           <CumulativeCaptions
             {...props}
             availableWidth={layout.contentWidth}

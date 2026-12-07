@@ -28,8 +28,6 @@ export const videoPropsSchema = z.object({
   backgroundColor: zColor().default('#101827'),
   highlightColor: zColor().default('#a3e635'),
   captionColor: zColor().default('#f8fafc'),
-  historyLines: z.number().int().min(0).max(6).default(2),
-  upcomingLines: z.number().int().min(0).max(6).default(2),
   waveformType: z.preprocess(
     (v) => (v === 'none' ? 'voicenote' : v),
     z.enum(['voicenote', 'reactive']).default('voicenote'),

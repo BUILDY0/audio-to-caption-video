@@ -280,36 +280,6 @@ export function SettingsPanel({
         )}
         {tab === 'captions' && (
           <>
-            <div className="field-grid">
-              <label className="field">
-                已播放行数
-                <select
-                  aria-label="已播放行数"
-                  value={s.historyLines}
-                  onChange={(e) => patch({ historyLines: Number(e.target.value) })}
-                >
-                  {Array.from({ length: 7 }, (_, n) => (
-                    <option key={n} value={n}>
-                      {n} 行
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="field">
-                未播放行数
-                <select
-                  aria-label="未播放行数"
-                  value={s.upcomingLines}
-                  onChange={(e) => patch({ upcomingLines: Number(e.target.value) })}
-                >
-                  {Array.from({ length: 7 }, (_, n) => (
-                    <option key={n} value={n}>
-                      {n} 行
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
             <div className="color-grid">
               {(
                 [
@@ -332,7 +302,7 @@ export function SettingsPanel({
               ))}
             </div>
             <p className="help">
-              高亮行固定居中。默认上下各 2 行；保留模型分段与时间戳，不自动拆句。
+              当前行固定在文字稿区上方 40%，长句自动换行、上下滚动并渐隐；保留模型分段与时间戳，不自动拆句。
             </p>
             <details className="advanced">
               <summary>字体说明</summary>

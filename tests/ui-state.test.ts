@@ -62,7 +62,9 @@ describe('本地GUI模式与动作', () => {
         speechStartSec: 0,
       },
     };
-    expect(hasAsrChanges(source, { ...defaultForm, width: 720, historyLines: 3 })).toBe(false);
+    expect(hasAsrChanges(source, { ...defaultForm, width: 720, highlightColor: '#ffffff' })).toBe(
+      false,
+    );
     expect(hasAsrChanges(source, { ...defaultForm, language: 'es' })).toBe(true);
   });
   it('切换后端保留对应模型，不无条件重置small.en', () => {

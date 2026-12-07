@@ -34,9 +34,13 @@ export function activeCaptionIndex(lines: Caption[], nowMs: number) {
 }
 export type CaptionRole = 'history' | 'current' | 'upcoming';
 
-export type CaptionWindowLine = { line: Caption; index: number; role: CaptionRole; offset: number };
+/** Role depends on the anchor slot only, so a wrapped block never changes it. */
+export function getCaptionRole(index: number, current: number, anchor: number): CaptionRole {
+  if (current >= 0 && index === current) return 'current';
+  return index < anchor ? 'history' : 'upcoming';
+}
 
-/** The line that owns the center slot (-1 when it is empty) and the window anchor. */
+/** The line that owns the anchor slot (-1 when it is empty) and the flow anchor. */
 export function getCaptionAnchor(lines: Caption[], nowMs: number) {
   const last = activeCaptionIndex(lines, nowMs);
   // Keep the last line highlighted through the silence gap up to the next line's
@@ -51,9 +55,9 @@ export function getCaptionAnchor(lines: Caption[], nowMs: number) {
 export const CAPTION_SLIDE_MS = 420;
 
 export type CaptionTransition = {
-  /** Line losing the center slot (-1 when it was empty). */
+  /** Line leaving the anchor slot (-1 when it was empty). */
   fromIndex: number;
-  /** Line gaining the center slot (-1 when it empties after the last line). */
+  /** Line entering the anchor slot (-1 when it empties after the last line). */
   toIndex: number;
   /** 0 at the switch instant, 1 once the column has settled. */
   progress: number;
@@ -61,8 +65,8 @@ export type CaptionTransition = {
 
 /**
  * A handover starts when a line becomes current, or when the last line ends and
- * the center slot empties. During the slide the whole column is one row too low,
- * so lines travel from their previous positions to the new ones.
+ * the anchor slot empties. During the slide the whole column is one block too
+ * low, so lines travel from their previous positions to the new ones.
  */
 export function getCaptionTransition(
   lines: Caption[],
@@ -71,7 +75,7 @@ export function getCaptionTransition(
 ): CaptionTransition {
   const { current } = getCaptionAnchor(lines, nowMs);
   const last = activeCaptionIndex(lines, nowMs);
-  // Before the first line the upcoming-only window is already at rest.
+  // Before the first line the incoming block already sits at the anchor.
   if (current < 0 && last < 0) return { fromIndex: -1, toIndex: -1, progress: 1 };
   const toIndex = current;
   const fromIndex = current >= 0 ? current - 1 : last;
@@ -92,24 +96,4 @@ export function getCaptionTransition(
   );
   const progress = Math.min(1, Math.max(0, (nowMs - startMs) / duration));
   return { fromIndex, toIndex, progress };
-}
-
-export function getCaptionWindow(
-  lines: Caption[],
-  nowMs: number,
-  maxHistory = 2,
-  maxUpcoming = 2,
-): CaptionWindowLine[] {
-  const { current, anchor } = getCaptionAnchor(lines, nowMs);
-  const historyEnd = anchor - 1;
-  const result: CaptionWindowLine[] = [];
-  for (let i = Math.max(0, historyEnd - maxHistory + 1); i <= historyEnd; i++)
-    result.push({ line: lines[i], index: i, role: 'history', offset: i - anchor });
-  if (current >= 0)
-    result.push({ line: lines[current], index: current, role: 'current', offset: 0 });
-  // Before the first line and after the last one, the center slot stays empty; previews remain below it.
-  const upcomingStart = current >= 0 ? current + 1 : anchor;
-  for (let i = upcomingStart; i < Math.min(lines.length, upcomingStart + maxUpcoming); i++)
-    result.push({ line: lines[i], index: i, role: 'upcoming', offset: i - upcomingStart + 1 });
-  return result;
 }
