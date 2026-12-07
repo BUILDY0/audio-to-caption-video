@@ -12,7 +12,7 @@ export function getVideoLayout(width: number, height: number) {
   const padding = 72 * scale;
   const gap = 36 * scale;
   const headerHeight = 200 * scale;
-  const waveformHeight = 170 * 0.75 * scale;
+  const waveformHeight = 100 * scale;
   const contentWidth = width - 2 * padding;
   const transcriptHeight = height - 2 * padding - headerHeight - waveformHeight - 2 * gap;
   return { scale, padding, gap, headerHeight, waveformHeight, contentWidth, transcriptHeight };
