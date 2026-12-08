@@ -22,6 +22,7 @@
     "test:e2e": "tsx scripts/e2e.ts",
     "check:repository": "node scripts/check-repository.mjs",
     "clean": "node scripts/cleanup.mjs",
+    "clean:jobs": "node scripts/cleanup.mjs --jobs",
     "clean:uploads": "node scripts/cleanup.mjs --uploads",
     "clean:outputs": "node scripts/cleanup.mjs --outputs"
   },

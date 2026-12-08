@@ -35,6 +35,10 @@ pending → normalizing → transcribing → awaiting-review → render-pending 
 
 新批次和单任务草稿独立；未保存切换前确认。保存与渲染分离，模型/语言/后端/起点改变需要重新转录；处理中禁止编辑。输出用唯一文件名，旧片不覆盖。工作台载入当前预览，内部修改不自动写回队列。
 
+新批次的「转录后先校对」写入 `settings.review`；任务处于「转录中」时，任务行额外显示「需校对」开关，通过 `/api/jobs/:id/review` 修改同一字段，转录执行写入 `props` 后才读取它决定是否停在 `awaiting-review`。该接口只接受转录完成前（`pending` / `normalizing` / `transcribing`）的任务，避免对已完成字幕或渲染阶段产生副作用。
+
+任务行「删除」在 GUI 二次确认后调用 `/api/jobs/:id/delete`；`BatchQueue.remove()` 先 abort 进行中的计算，再从 `jobs` 移除并 `emitChange()` 落盘，`running` / `active` / `controllers` 交由 `pump()` 的 `finally` 清理。孤立 `execute` 只会 `update` 游离对象，不会再写回队列；产生的成片/SRT/上传音频由 `scripts/cleanup.mjs` 按剩余任务引用回收，不即时删盘。
+
 校对弹窗每次打开从 `job.props.lines`（已保存字幕）初始化编辑区；「暂存并预览」才生成前端草稿并只用于弹窗内预览，「保存字幕」通过 `/edit` 把草稿写回 `job.props.lines`（还原原始分段最终也写入该字段），「完成编辑」在草稿未保存时要求确认。工作台预览与 Remotion 工作台始终读取已保存字幕。
 
 ## 本地边界与迁移
@@ -43,6 +47,6 @@ pending → normalizing → transcribing → awaiting-review → render-pending 
 
 运行数据.data、输出out、用户模型缓存和助手/个人目录均不提交。ROOT从模块路径计算，无原机器绝对路径。依赖版本与公共npm源锁定，字体和OFL许可随仓库。
 
-预设仍在浏览器localStorage，但保存时由 `server/presets.ts` 把图片复制到 `.data/presets/<UUID>/` 并经 `/presets/` 静态路由提供；任务/工作台的图片校验同时接受本机上传和预设副本。每次保存用新文件夹，按浏览器回传的 `replace`（被覆盖预设的旧地址）清理副本，并保留 `keep`（其他预设地址）；未知浏览器的预设副本不受影响。`scripts/cleanup.mjs` 默认保留 jobs.json 引用、保留 demo.wav 且不触碰 `.data/presets/`。
+预设仍在浏览器localStorage，但保存时由 `server/presets.ts` 把图片复制到 `.data/presets/<UUID>/` 并经 `/presets/` 静态路由提供；任务/工作台的图片校验同时接受本机上传和预设副本。每次保存用新文件夹，按浏览器回传的 `replace`（被覆盖预设的旧地址）清理副本，并保留 `keep`（其他预设地址）；未知浏览器的预设副本不受影响。`scripts/cleanup.mjs` 先精简 jobs.json（失败/取消、超过一天的待校对、超出最新 50 条），再按剩余任务引用清理上传与成片，保留 demo.wav 且不触碰 `.data/presets/`。
 
 Windows CPU下载whisper.cpp1.7.6官方二进制，兼容Release/build/bin目录；显式tokensPerItem:0关闭包默认逐词拆分。CPU不需要Python/CUDA/系统ffmpeg，GPU可选。Linux源码安装需git/make/cmake/C++，GPU/长音频性能需目标环境另验。

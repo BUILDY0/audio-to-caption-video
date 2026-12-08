@@ -1,18 +1,22 @@
 import { existsSync } from 'node:fs';
-import { readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 const root = path.resolve(import.meta.dirname, '..');
 const DATA = path.join(root, '.data');
+const jobsFile = path.join(DATA, 'jobs.json');
 const uploads = path.join(DATA, 'uploads');
 const out = path.join(root, 'out');
+const DAY_MS = 24 * 3600 * 1000;
+const MAX_JOBS = 50;
 const args = new Set(process.argv.slice(2));
-const allowed = ['--uploads', '--outputs', '--apply', '--all'];
+const allowed = ['--jobs', '--uploads', '--outputs', '--apply', '--all'];
 const usage = () =>
   console.log(
     [
-      '用法: node scripts/cleanup.mjs [--uploads] [--outputs] [--apply] [--all]',
-      '  默认预览两个目录的待清理文件；--apply 才真正删除。',
-      '  默认保留 jobs.json 引用的上传音频/图片与成片；--all 连这些一起删除。',
+      '用法: node scripts/cleanup.mjs [--jobs] [--uploads] [--outputs] [--apply] [--all]',
+      '  默认按顺序预览任务数据、上传素材和产物；--apply 才真正删除。',
+      '  先清理 jobs.json：删除失败/取消的任务、创建时间超过一天的待校对任务，再只保留最新 50 条。',
+      '  随后清理上传素材和成片，默认保留剩余任务引用的文件；--all 连这些一起删除。',
       '  .data/presets/（预设图片副本）永不清理；执行前请停止 npm run dev / npm run server。',
     ].join('\n'),
   );
@@ -29,10 +33,11 @@ if (invalid.length) {
 const apply = args.has('--apply'),
   all = args.has('--all');
 const targets = [];
-if (args.has('--uploads') || args.has('--outputs')) {
+if (args.has('--jobs') || args.has('--uploads') || args.has('--outputs')) {
+  if (args.has('--jobs')) targets.push('jobs');
   if (args.has('--uploads')) targets.push('uploads');
   if (args.has('--outputs')) targets.push('outputs');
-} else targets.push('uploads', 'outputs');
+} else targets.push('jobs', 'uploads', 'outputs');
 async function readJson(file) {
   try {
     return JSON.parse(await readFile(file, 'utf8'));
@@ -41,7 +46,7 @@ async function readJson(file) {
     throw error;
   }
 }
-const jobs = (await readJson(path.join(DATA, 'jobs.json'))) ?? [];
+let jobs = (await readJson(jobsFile)) ?? [];
 const assetIndex = (await readJson(path.join(DATA, 'assets.json'))) ?? [];
 const mediaName = (url) => {
   if (typeof url !== 'string' || !url.includes('/media/')) return '';
@@ -51,33 +56,28 @@ const mediaName = (url) => {
     return '';
   }
 };
-const protectedUploads = new Set(['demo.wav']);
-const protectedOutputs = new Set();
-if (!all) {
-  const filenames = new Map(assetIndex.map((asset) => [asset.id, asset.filename]));
-  for (const job of jobs) {
-    const filename = filenames.get(job.assetId);
-    if (filename) protectedUploads.add(filename);
-    protectedUploads.add(job.id + '.wav');
-    protectedUploads.add(job.id + '-asr.wav');
-    for (const url of [
-      job.props?.audioSrc,
-      job.settings?.bgImage,
-      job.settings?.titleImage,
-      job.props?.bgImage,
-      job.props?.titleImage,
-    ]) {
-      const name = mediaName(url);
-      if (/^[\w.-]+$/.test(name)) protectedUploads.add(name);
-    }
-    for (const url of [job.output, job.srt]) {
-      if (typeof url !== 'string') continue;
-      try {
-        const name = decodeURIComponent(url.split('/').pop() ?? '');
-        if (name) protectedOutputs.add(name);
-      } catch {}
-    }
+const createdTime = (job) => Date.parse(job.createdAt) || 0;
+/** 先删失败/取消及一天前的待校对任务，再按创建时间只留最新 MAX_JOBS 条。 */
+function planJobs(list, now = Date.now()) {
+  const cutoff = now - DAY_MS;
+  const removed = new Map();
+  const remaining = [];
+  for (const job of list) {
+    if (job.status === 'error' || job.status === 'cancelled') removed.set(job, '失败/取消');
+    else if (job.status === 'awaiting-review' && createdTime(job) < cutoff)
+      removed.set(job, '一天前的待校对');
+    else remaining.push(job);
   }
+  const newest = new Set(
+    remaining
+      .map((job, index) => ({ job, index }))
+      .sort((a, b) => createdTime(b.job) - createdTime(a.job) || a.index - b.index)
+      .slice(0, MAX_JOBS)
+      .map(({ job }) => job),
+  );
+  for (const job of remaining)
+    if (!newest.has(job)) removed.set(job, '超出最新 ' + MAX_JOBS + ' 条');
+  return { kept: list.filter((job) => !removed.has(job)), removed };
 }
 async function filesIn(dir) {
   let entries;
@@ -110,7 +110,68 @@ if (apply) {
 const size = (bytes) =>
   bytes >= 1e6 ? (bytes / 1e6).toFixed(1) + ' MB' : (bytes / 1e3).toFixed(1) + ' KB';
 let failures = 0;
-for (const target of targets) {
+// Job cleanup comes first: file protection below must use the retained jobs.
+if (targets.includes('jobs')) {
+  const { kept, removed } = planJobs(jobs);
+  const reasons = [...new Set(removed.values())];
+  const summary = reasons
+    .map((reason) => reason + ' ' + [...removed.values()].filter((r) => r === reason).length + ' 条')
+    .join('、');
+  console.log(
+    (apply ? '清理' : '预览') +
+      ' ' +
+      jobsFile +
+      '：' +
+      jobs.length +
+      ' 条任务，保留 ' +
+      kept.length +
+      ' 条，' +
+      (apply ? '删除 ' : '待删除 ') +
+      removed.size +
+      ' 条' +
+      (summary ? '（' + summary + '）' : ''),
+  );
+  for (const [job, reason] of [...removed].slice(0, 8))
+    console.log('  ' + reason + ': ' + (job.name ?? job.id));
+  if (removed.size > 8) console.log('  … 其余 ' + (removed.size - 8) + ' 条');
+  if (apply && removed.size) {
+    const temp = path.join(DATA, 'jobs.tmp');
+    await writeFile(temp, JSON.stringify(kept, null, 2));
+    await rename(temp, jobsFile);
+    console.log('已更新 .data/jobs.json，移除 ' + removed.size + ' 条任务。');
+  }
+  // In preview mode this is in-memory only, so file counts match a later --apply run.
+  jobs = kept;
+}
+const protectedUploads = new Set(['demo.wav']);
+const protectedOutputs = new Set();
+if (!all && targets.some((target) => target === 'uploads' || target === 'outputs')) {
+  const filenames = new Map(assetIndex.map((asset) => [asset.id, asset.filename]));
+  for (const job of jobs) {
+    const filename = filenames.get(job.assetId);
+    if (filename) protectedUploads.add(filename);
+    protectedUploads.add(job.id + '.wav');
+    protectedUploads.add(job.id + '-asr.wav');
+    for (const url of [
+      job.props?.audioSrc,
+      job.settings?.bgImage,
+      job.settings?.titleImage,
+      job.props?.bgImage,
+      job.props?.titleImage,
+    ]) {
+      const name = mediaName(url);
+      if (/^[\w.-]+$/.test(name)) protectedUploads.add(name);
+    }
+    for (const url of [job.output, job.srt]) {
+      if (typeof url !== 'string') continue;
+      try {
+        const name = decodeURIComponent(url.split('/').pop() ?? '');
+        if (name) protectedOutputs.add(name);
+      } catch {}
+    }
+  }
+}
+for (const target of targets.filter((target) => target !== 'jobs')) {
   const dir = target === 'uploads' ? uploads : out;
   const keep = target === 'uploads' ? protectedUploads : protectedOutputs;
   const candidates = (await filesIn(dir)).filter((file) => !keep.has(file.name));
