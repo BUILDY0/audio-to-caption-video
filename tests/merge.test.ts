@@ -1,0 +1,157 @@
+import path from 'node:path';
+import type {
+  stat as statType,
+  readFile as readFileType,
+  writeFile as writeFileType,
+  rename as renameType,
+  rm as rmType,
+} from 'node:fs/promises';
+import type { runProcess as runProcessType } from '../server/process';
+import { OUT } from '../server/paths';
+import { defaultForm } from '../src/schema';
+import type { Job } from '../server/batch';
+import {
+  MergeManager,
+  concatList,
+  outputFilename,
+  streamSignature,
+  type ProbeResult,
+} from '../server/merge';
+
+const probe = (duration: string, width = 1920): ProbeResult => ({
+  streams: [
+    {
+      codec_name: 'h264',
+      codec_type: 'video',
+      width,
+      height: 1080,
+      r_frame_rate: '24/1',
+      pix_fmt: 'yuvj420p',
+      sample_aspect_ratio: '1:1',
+    },
+    { codec_name: 'aac', codec_type: 'audio', sample_rate: '48000', channels: 2 },
+  ],
+  format: { duration },
+});
+const job = (id: string, output?: string): Job => ({
+  id,
+  assetId: id,
+  name: id + '.ogg',
+  title: '标题 ' + id,
+  status: 'done',
+  progress: 100,
+  stage: '',
+  settings: defaultForm,
+  output,
+  createdAt: '',
+  stem: id,
+});
+const jobs = [job('a', '/outputs/a.mp4'), job('b', '/outputs/b.mp4'), job('c', '/outputs/c.mp4')];
+
+function harness(signatures: Record<string, ProbeResult>) {
+  const calls: { command: string; args: string[] }[] = [];
+  const removed: string[] = [];
+  const saved: string[] = [];
+  let list = '';
+  const manager = new MergeManager({
+    ffmpeg: () => 'ffmpeg.exe',
+    ffprobe: () => 'ffprobe.exe',
+    run: (async (command: string, args: string[]) => {
+      calls.push({ command, args });
+      if (command !== 'ffprobe.exe') return '';
+      const info = signatures[path.basename(args[args.length - 1])];
+      if (!info) throw new Error('未预期的探测文件');
+      return JSON.stringify(info);
+    }) as typeof runProcessType,
+    stat: (async () => ({ size: 2048 })) as unknown as typeof statType,
+    readFile: (async () => {
+      throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+    }) as unknown as typeof readFileType,
+    writeFile: (async (file: string, data: string) => {
+      if (file.endsWith('.txt')) list = data;
+      else saved.push(data);
+    }) as unknown as typeof writeFileType,
+    rename: (async () => {}) as unknown as typeof renameType,
+    rm: (async (file: string) => {
+      removed.push(file);
+    }) as unknown as typeof rmType,
+  });
+  return { manager, calls, removed, saved, list: () => list };
+}
+const ffmpegCall = (h: ReturnType<typeof harness>) =>
+  h.calls.find((call) => call.command === 'ffmpeg.exe');
+
+describe('视频合并顺序与参数', () => {
+  it('按 ids 顺序写出 concat 列表，并用流拷贝合并到新的成片', async () => {
+    const h = harness({
+      'a.mp4': probe('10.5'),
+      'b.mp4': probe('20'),
+      'c.mp4': probe('5.25'),
+    });
+    const record = await h.manager.create(['c', 'a', 'b'], jobs);
+    const lines = h.list().trim().split('\n');
+    expect(lines).toHaveLength(3);
+    expect(lines[0]).toContain('/out/c.mp4');
+    expect(lines[1]).toContain('/out/a.mp4');
+    expect(lines[2]).toContain('/out/b.mp4');
+    expect(record.sources.map((source) => source.id)).toEqual(['c', 'a', 'b']);
+    expect(record.durationMs).toBe(35750);
+    expect(record.bytes).toBe(2048);
+    expect(record.output).toBe('/outputs/' + encodeURIComponent(record.name));
+    expect(h.manager.merges[0]).toBe(record);
+    const call = ffmpegCall(h)!;
+    expect(call.args).toContain('-c');
+    expect(call.args).toContain('copy');
+    expect(call.args).toContain('-safe');
+    expect(call.args).toContain('0');
+    expect(call.args).toContain('-n');
+    expect(call.args[call.args.length - 1]).toContain('merge-');
+    expect(h.removed.some((file) => file.endsWith('.txt'))).toBe(true);
+  });
+
+  it('编码或分辨率不一致时拒绝合并，且不留下半成品', async () => {
+    const h = harness({ 'a.mp4': probe('10'), 'b.mp4': probe('10', 1280) });
+    await expect(h.manager.create(['a', 'b'], jobs)).rejects.toThrow('不一致');
+    expect(h.manager.merges).toHaveLength(0);
+    expect(ffmpegCall(h)).toBeUndefined();
+    expect(h.removed.some((file) => file.endsWith('.txt'))).toBe(true);
+  });
+
+  it('拒绝重复选择、不足两个、没有成片的任务', async () => {
+    const h = harness({ 'a.mp4': probe('10'), 'b.mp4': probe('10') });
+    await expect(h.manager.create(['a', 'a'], jobs)).rejects.toThrow('重复');
+    await expect(h.manager.create(['a'], jobs)).rejects.toThrow('至少选择两个视频');
+    await expect(h.manager.create(['a', 'b'], [job('a', '/outputs/a.mp4'), job('b')])).rejects.toThrow(
+      '还没有成片',
+    );
+  });
+
+  it('concat 列表转义单引号与 Windows 路径', () => {
+    expect(concatList(['d:\\out\\a.mp4', "d:/out/it's.mp4"])).toBe(
+      "file 'd:/out/a.mp4'\nfile 'd:/out/it'\\''s.mp4'\n",
+    );
+  });
+
+  it('只接受 /outputs 下的单层文件名', () => {
+    expect(outputFilename('/outputs/中文 视频.mp4')).toBe('中文 视频.mp4');
+    expect(outputFilename('/outputs/a%20b.mp4')).toBe('a b.mp4');
+    expect(() => outputFilename('http://elsewhere/a.mp4')).toThrow();
+    expect(() => outputFilename('/outputs/../jobs.json')).toThrow();
+    expect(() => outputFilename('/outputs/sub/a.mp4')).toThrow();
+    expect(() => outputFilename('/outputs/a.mp4%00.mp4')).toThrow();
+  });
+
+  it('签名要求视频与音频流都存在且参数一致', () => {
+    expect(streamSignature(probe('1'))).toBe(streamSignature(probe('99')));
+    expect(streamSignature(probe('1'))).not.toBe(streamSignature(probe('1', 1280)));
+    expect(() => streamSignature({ streams: [] })).toThrow('缺少视频或音频流');
+  });
+
+  it('删除只移除记录引用的合并成片', async () => {
+    const h = harness({ 'a.mp4': probe('10'), 'b.mp4': probe('10') });
+    const record = await h.manager.create(['a', 'b'], jobs);
+    await h.manager.remove(record.id);
+    expect(h.manager.merges).toHaveLength(0);
+    expect(h.removed).toContain(path.join(OUT, record.name));
+  });
+});

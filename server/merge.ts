@@ -1,0 +1,255 @@
+import { EventEmitter } from 'node:events';
+import { randomUUID } from 'node:crypto';
+import path from 'node:path';
+import { readFile, writeFile, rename, rm, stat } from 'node:fs/promises';
+import { RenderInternals } from '@remotion/renderer';
+import { DATA, OUT, CACHE } from './paths';
+import { runProcess } from './process';
+import type { Job } from './batch';
+
+export type MergeSource = { id: string; name: string; title: string };
+export type MergeRecord = {
+  id: string;
+  name: string;
+  output: string;
+  sources: MergeSource[];
+  durationMs?: number;
+  bytes?: number;
+  createdAt: string;
+};
+type StreamInfo = {
+  codec_name?: string;
+  codec_type?: string;
+  width?: number;
+  height?: number;
+  r_frame_rate?: string;
+  pix_fmt?: string;
+  sample_aspect_ratio?: string;
+  sample_rate?: string;
+  channels?: number;
+};
+export type ProbeResult = {
+  streams?: StreamInfo[];
+  format?: { duration?: string };
+};
+const executable = (type: 'ffmpeg' | 'ffprobe') =>
+  RenderInternals.getExecutablePath({ type, binariesDirectory: null, logLevel: 'error', indent: false });
+const mergeServices = {
+  ffmpeg: () => executable('ffmpeg'),
+  ffprobe: () => executable('ffprobe'),
+  run: runProcess,
+  readFile,
+  writeFile,
+  rename,
+  rm,
+  stat,
+};
+type MergeServices = typeof mergeServices;
+const MERGE_FILE = path.join(DATA, 'merges.json');
+const MERGE_NAME = /^merge-[\w-]+\.mp4$/;
+
+/** Only /outputs/<merge-name>.mp4 is accepted: never let a URL point outside out/. */
+export function outputFilename(url: string) {
+  if (!url.startsWith('/outputs/')) throw new Error('成片地址无效');
+  let name: string;
+  try {
+    name = decodeURIComponent(url.slice('/outputs/'.length));
+  } catch {
+    throw new Error('成片地址无效');
+  }
+  if (
+    !name.endsWith('.mp4') ||
+    name.includes('..') ||
+    /[/\\\x00-\x1f]/.test(name) ||
+    path.basename(name) !== name
+  )
+    throw new Error('成片文件名无效');
+  return name;
+}
+/** Absolute paths with forward slashes; ffmpeg's concat demuxer needs -safe 0 for these. */
+export function concatList(files: string[]) {
+  return (
+    files
+      .map((file) => "file '" + file.replace(/\\/g, '/').replace(/'/g, "'\\''") + "'")
+      .join('\n') + '\n'
+  );
+}
+/** Stream copy is only safe when every clip shares the same codec, geometry and audio layout. */
+export function streamSignature(info: ProbeResult) {
+  const video = info.streams?.find((stream) => stream.codec_type === 'video');
+  const audio = info.streams?.find((stream) => stream.codec_type === 'audio');
+  if (!video || !audio) throw new Error('成片缺少视频或音频流，无法合并');
+  return JSON.stringify({
+    video: [
+      video.codec_name,
+      video.width,
+      video.height,
+      video.r_frame_rate,
+      video.pix_fmt,
+      video.sample_aspect_ratio,
+    ],
+    audio: [audio.codec_name, audio.sample_rate, audio.channels],
+  });
+}
+function timestamp() {
+  const date = new Date();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return (
+    String(date.getFullYear()) +
+    pad(date.getMonth() + 1) +
+    pad(date.getDate()) +
+    '-' +
+    pad(date.getHours()) +
+    pad(date.getMinutes()) +
+    pad(date.getSeconds())
+  );
+}
+export class MergeManager extends EventEmitter {
+  private services: MergeServices;
+  records: MergeRecord[] = [];
+  private writes = Promise.resolve();
+  private busy = false;
+  constructor(overrides: Partial<MergeServices> = {}) {
+    super();
+    this.services = { ...mergeServices, ...overrides };
+  }
+  get merges() {
+    return this.records;
+  }
+  async load() {
+    try {
+      const list = JSON.parse(await this.services.readFile(MERGE_FILE, 'utf8')) as MergeRecord[];
+      this.records = list
+        .filter(
+          (record) =>
+            record &&
+            typeof record.id === 'string' &&
+            typeof record.name === 'string' &&
+            MERGE_NAME.test(record.name) &&
+            record.output === '/outputs/' + encodeURIComponent(record.name) &&
+            Array.isArray(record.sources),
+        )
+        .slice(0, 100);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
+    }
+  }
+  private emitChange() {
+    this.emit('change', this.records);
+    const json = JSON.stringify(this.records, null, 2);
+    this.writes = this.writes
+      .then(async () => {
+        const temp = path.join(DATA, 'merges.tmp');
+        await this.services.writeFile(temp, json);
+        await this.services.rename(temp, MERGE_FILE);
+      })
+      .catch((e) => console.error('合并记录保存失败', e));
+  }
+  private async probe(file: string) {
+    const text = await this.services.run(
+      this.services.ffprobe(),
+      [
+        '-v',
+        'error',
+        '-show_entries',
+        'stream=codec_name,codec_type,width,height,r_frame_rate,pix_fmt,sample_rate,channels,sample_aspect_ratio:format=duration',
+        '-of',
+        'json',
+        file,
+      ],
+      {},
+    );
+    return JSON.parse(text) as ProbeResult;
+  }
+  /** ids are the play order; the result is a new file, existing clips are never overwritten. */
+  async create(ids: string[], jobs: Job[]) {
+    if (this.busy) throw new Error('已有合并正在进行，请稍候');
+    if (ids.length < 2) throw new Error('至少选择两个视频');
+    if (ids.length > 10) throw new Error('一次最多合并 10 个视频');
+    if (new Set(ids).size !== ids.length) throw new Error('不能重复选择同一个视频');
+    this.busy = true;
+    const listFile = path.join(CACHE, 'merge-' + randomUUID() + '.txt');
+    let createdFile = '';
+    try {
+      const jobsById = new Map(jobs.map((job) => [job.id, job]));
+      const files: string[] = [];
+      const sources: MergeSource[] = [];
+      let signature = '';
+      let durationMs = 0;
+      for (const [index, id] of ids.entries()) {
+        const job = jobsById.get(id);
+        if (!job?.output) throw new Error('所选任务还没有成片，只能合并已生成的视频');
+        const name = outputFilename(job.output);
+        const file = path.join(OUT, name);
+        try {
+          await this.services.stat(file);
+        } catch {
+          throw new Error('成片文件不存在：' + name);
+        }
+        const info = await this.probe(file);
+        const current = streamSignature(info);
+        if (index === 0) signature = current;
+        else if (current !== signature)
+          throw new Error('「' + job.name + '」的编码、分辨率或帧率与第一段不一致，无法快速合并');
+        durationMs += (Number(info.format?.duration) || 0) * 1000;
+        files.push(file);
+        sources.push({ id: job.id, name: job.name, title: job.title });
+      }
+      await this.services.writeFile(listFile, concatList(files), 'utf8');
+      const name = 'merge-' + timestamp() + '-' + randomUUID().slice(0, 8) + '.mp4';
+      createdFile = path.join(OUT, name);
+      await this.services.run(
+        this.services.ffmpeg(),
+        [
+          '-hide_banner',
+          '-loglevel',
+          'error',
+          '-nostdin',
+          '-n',
+          '-f',
+          'concat',
+          '-safe',
+          '0',
+          '-i',
+          listFile,
+          '-c',
+          'copy',
+          '-movflags',
+          '+faststart',
+          createdFile,
+        ],
+        {},
+      );
+      const record: MergeRecord = {
+        id: randomUUID(),
+        name,
+        output: '/outputs/' + encodeURIComponent(name),
+        sources,
+        durationMs: Math.round(durationMs),
+        bytes: (await this.services.stat(createdFile)).size,
+        createdAt: new Date().toISOString(),
+      };
+      this.records.unshift(record);
+      this.emitChange();
+      return record;
+    } catch (e) {
+      if (createdFile) await this.services.rm(createdFile, { force: true }).catch(() => {});
+      throw e;
+    } finally {
+      await this.services.rm(listFile, { force: true }).catch(() => {});
+      this.busy = false;
+    }
+  }
+  async remove(id: string) {
+    const index = this.records.findIndex((record) => record.id === id);
+    if (index < 0) throw new Error('找不到合并记录');
+    const record = this.records[index];
+    if (!MERGE_NAME.test(record.name) || outputFilename(record.output) !== record.name)
+      throw new Error('合并记录无效');
+    await this.services.rm(path.join(OUT, record.name), { force: true });
+    this.records.splice(index, 1);
+    this.emitChange();
+    return { ok: true };
+  }
+}
+export const mergeManager = new MergeManager();

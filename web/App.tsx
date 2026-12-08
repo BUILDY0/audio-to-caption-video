@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import { VideoPreview } from './VideoPreview';
 import { SettingsPanel } from './SettingsPanel';
 import { CaptionEditor } from './CaptionEditor';
@@ -21,7 +21,9 @@ import {
 } from '../src/translation-languages';
 import type { Asset } from '../server/assets';
 import type { Job } from '../server/batch';
+import type { MergeRecord } from '../server/merge';
 import { api, uploadFiles } from './api';
+import { canSaveAs, fileNameFromUrl, saveAs } from './save-file';
 import {
   jobLabels,
   isRunning,
@@ -38,7 +40,7 @@ import {
   durationTooltip,
   presetImageUrls,
   videoFileName,
-  videoDisplayName,
+  createdAtLabel,
   type Model,
   type Backend,
   type SettingsTab,
@@ -52,6 +54,8 @@ export function App() {
   const [batchSettings, setBatchSettings] = useState<FormSettings>(defaultForm);
   const [pendingFiles, setPendingFiles] = useState<PendingAsset[]>([]);
   const [jobs, setJobs] = useState<Job[]>([]),
+    [merges, setMerges] = useState<MergeRecord[]>([]),
+    [mergeSelection, setMergeSelection] = useState<string[]>([]),
     [models, setModels] = useState<Model[]>([]),
     [backend, setBackend] = useState<Backend>();
   const [editor, setEditor] = useState<Editor | null>(null),
@@ -166,7 +170,9 @@ export function App() {
     const source = new EventSource('/api/batch/status');
     source.onmessage = (event) => {
       try {
-        setJobs(JSON.parse(event.data).jobs);
+        const payload = JSON.parse(event.data);
+        setJobs(payload.jobs);
+        setMerges(payload.merges ?? []);
         setConnected(true);
       } catch {
         setConnected(false);
@@ -439,6 +445,77 @@ export function App() {
       setBusy(null);
     }
   }
+  function toggleMerge(id: string) {
+    setMergeSelection((old) =>
+      old.includes(id) ? old.filter((item) => item !== id) : [...old, id].slice(0, 10),
+    );
+  }
+  function moveMerge(index: number, delta: number) {
+    const current = mergeJobs[index],
+      other = mergeJobs[index + delta];
+    if (!current || !other) return;
+    // Swap by id on the valid selection only: a deleted job must not shift indices.
+    setMergeSelection((old) => {
+      const valid = new Set(mergeJobs.map((job) => job.id));
+      const next = old.filter((id) => valid.has(id));
+      const from = next.indexOf(current.id),
+        to = next.indexOf(other.id);
+      [next[from], next[to]] = [next[to], next[from]];
+      return next;
+    });
+  }
+  async function mergeSelected() {
+    if (lock || mergeJobs.length < 2) return;
+    setBusy('merge');
+    setNotice(null);
+    try {
+      const { merge } = await api<{ merge: MergeRecord }>('/api/merges', {
+        ids: mergeJobs.map((job) => job.id),
+      });
+      setMerges((old) => [merge, ...old.filter((item) => item.id !== merge.id)]);
+      setMergeSelection([]);
+      inform(
+        `已按勾选顺序合并 ${merge.sources.length} 个视频（${formatDuration(merge.durationMs)}），可在「合并成片」中下载；原视频不变。`,
+      );
+    } catch (error) {
+      inform(error instanceof Error ? error.message : String(error), true);
+    } finally {
+      setBusy(null);
+    }
+  }
+  async function deleteMerge(record: MergeRecord) {
+    if (lock || !window.confirm(`确定删除合并成片「${record.name}」吗？原视频不受影响。`)) return;
+    setBusy('merge-delete');
+    setNotice(null);
+    try {
+      await api('/api/merges/' + record.id + '/delete', {});
+      setMerges((old) => old.filter((item) => item.id !== record.id));
+      inform('已删除合并成片「' + record.name + '」。');
+    } catch (error) {
+      inform(error instanceof Error ? error.message : String(error), true);
+    } finally {
+      setBusy(null);
+    }
+  }
+  function fallbackDownload(url: string, name: string) {
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = name;
+    document.body.append(anchor);
+    anchor.click();
+    anchor.remove();
+  }
+  async function saveFile(event: ReactMouseEvent<HTMLAnchorElement>, url: string, name: string) {
+    // Unsupported browsers keep the plain <a download> behaviour.
+    if (!canSaveAs()) return;
+    event.preventDefault();
+    const outcome = await saveAs(url, name);
+    if (outcome === 'saved') inform('已另存为 ' + name);
+    else if (outcome === 'error') {
+      inform('另存为失败，已改用浏览器下载', true);
+      fallbackDownload(url, name);
+    }
+  }
   async function modelAction(kind: 'download' | 'cancel', id: string) {
     try {
       await api('/api/models/' + kind, { id });
@@ -523,6 +600,11 @@ export function App() {
     setCaptionForm(null);
     setCaptionDraft(null);
   }
+  // Selection is an ordered list: the order of picks is the play order.
+  const mergeJobs = mergeSelection
+    .map((id) => jobs.find((job) => job.id === id))
+    .filter((job): job is Job => Boolean(job?.output));
+  const mergeOrder = new Map(mergeJobs.map((job, index) => [job.id, index + 1]));
   const visibleJobs = [...jobs]
     .reverse()
     .filter(
@@ -900,6 +982,108 @@ export function App() {
                 </button>
               ))}
             </div>
+            <div className="merge-bar">
+              <div className="merge-bar-head">
+                <span className="merge-bar-title">合并视频</span>
+                <span className="muted">勾选已生成的视频，按序号顺序无损拼接（不重编码）</span>
+                <div className="merge-bar-actions">
+                  <button
+                    className="text-button"
+                    disabled={lock || !mergeSelection.length}
+                    onClick={() => setMergeSelection([])}
+                  >
+                    清空选择
+                  </button>
+                  <button
+                    className="button small primary"
+                    disabled={lock || !connected || mergeJobs.length < 2}
+                    title={mergeJobs.length < 2 ? '至少勾选两个已生成的视频' : '按当前顺序快速合并'}
+                    onClick={() => void mergeSelected()}
+                  >
+                    {busy === 'merge' ? '合并中…' : `合并 ${mergeJobs.length} 个视频`}
+                  </button>
+                </div>
+              </div>
+              {mergeJobs.length > 0 && (
+                <ol className="merge-selection">
+                  {mergeJobs.map((job, index) => (
+                    <li key={job.id}>
+                      <span className="merge-order">{index + 1}</span>
+                      <span className="merge-item-name" title={job.title || job.name}>
+                        {videoFileName(job)}
+                      </span>
+                      <button
+                        className="text-button"
+                        aria-label={'上移 ' + job.name}
+                        disabled={lock || index === 0}
+                        onClick={() => moveMerge(index, -1)}
+                      >
+                        ↑
+                      </button>
+                      <button
+                        className="text-button"
+                        aria-label={'下移 ' + job.name}
+                        disabled={lock || index === mergeJobs.length - 1}
+                        onClick={() => moveMerge(index, 1)}
+                      >
+                        ↓
+                      </button>
+                      <button
+                        className="text-button danger"
+                        aria-label={'移除 ' + job.name}
+                        disabled={lock}
+                        onClick={() => toggleMerge(job.id)}
+                      >
+                        ×
+                      </button>
+                    </li>
+                  ))}
+                </ol>
+              )}
+              {merges.length > 0 && (
+                <div className="merge-results">
+                  <span className="merge-results-label">合并成片</span>
+                  {merges.slice(0, 3).map((record) => (
+                    <div className="merge-result" key={record.id}>
+                      <a
+                        className="button small merge-result-name"
+                        href={record.output}
+                        download={record.name}
+                        title={
+                          '下载 ' +
+                          record.name +
+                          ' · ' +
+                          record.sources.map((source) => source.title || source.name).join(' → ')
+                        }
+                        onClick={(event) => void saveFile(event, record.output, record.name)}
+                      >
+                        {record.name}
+                      </a>
+                      <span
+                        className="merge-result-meta"
+                        title={record.sources
+                          .map((source) => source.title || source.name)
+                          .join(' → ')}
+                      >
+                        {record.sources.length} 段 · {formatDuration(record.durationMs)} ·{' '}
+                        {bytes(record.bytes ?? null)}
+                      </span>
+                      <button
+                        className="text-button danger"
+                        aria-label={'删除合并成片 ' + record.name}
+                        disabled={lock}
+                        onClick={() => void deleteMerge(record)}
+                      >
+                        删除
+                      </button>
+                    </div>
+                  ))}
+                  {merges.length > 3 && (
+                    <span className="muted">… 另有 {merges.length - 3} 个</span>
+                  )}
+                </div>
+              )}
+            </div>
             <div className="job-list">
               {visibleJobs.length === 0 ? (
                 <div className="empty-state">
@@ -913,14 +1097,31 @@ export function App() {
                     className={'job' + (selectedId === job.id ? ' focused' : '')}
                   >
                     <div className="job-info">
-                      <button
-                        disabled={lock}
-                        className="job-name"
-                        onClick={() => openJob(job)}
-                        title={job.name}
-                      >
-                        {job.name}
-                      </button>
+                      <div className="job-title-row">
+                        <label
+                          className={'merge-check' + (job.output ? '' : ' disabled')}
+                          title={job.output ? '勾选用于按顺序合并' : '该任务还没有成片'}
+                        >
+                          <input
+                            type="checkbox"
+                            aria-label={'选择视频 ' + job.name}
+                            checked={mergeOrder.has(job.id)}
+                            disabled={!job.output || lock}
+                            onChange={() => toggleMerge(job.id)}
+                          />
+                          {mergeOrder.get(job.id) && (
+                            <span className="merge-order">{mergeOrder.get(job.id)}</span>
+                          )}
+                        </label>
+                        <button
+                          disabled={lock}
+                          className="job-name"
+                          onClick={() => openJob(job)}
+                          title={job.name}
+                        >
+                          {job.name}
+                        </button>
+                      </div>
                       <div className="job-details">
                         <span>{job.title || '无标题'}</span>
                         <span>
@@ -935,6 +1136,9 @@ export function App() {
                         </span>
                       </div>
                       <div className="job-meta">
+                        <span title="任务创建时间（本地时间）">
+                          创建 <b>{createdAtLabel(job.createdAt)}</b>
+                        </span>
                         <span title="音频时长（归一化后的音频）；效率比值 = 音频时长 / 机器耗时，RTF = 机器耗时 / 音频时长">
                           时长 <b>{formatDuration(job.props?.durationMs)}</b>
                         </span>
@@ -962,21 +1166,21 @@ export function App() {
                           <a
                             className="job-file-name"
                             href={job.output}
-                            download={videoDisplayName(job)}
-                            title={
-                              '实际产物：' +
-                              videoFileName(job) +
-                              (job.finishedAt ? '' : ' · 完成时间未记录，名称使用创建时间')
-                            }
+                            download={videoFileName(job)}
+                            title={'实际产物：' + videoFileName(job)}
+                            onClick={(event) => {
+                              if (job.output)
+                                void saveFile(event, job.output, videoFileName(job));
+                            }}
                           >
-                            {videoDisplayName(job)}
+                            {videoFileName(job)}
                           </a>
                         ) : (
                           <span
                             className="job-file-name pending"
                             title={'预定产物：' + videoFileName(job)}
                           >
-                            {videoDisplayName(job)}
+                            {videoFileName(job)}
                           </span>
                         )}
                         {!job.output && <span className="job-file-tag">待生成</span>}
@@ -1042,8 +1246,12 @@ export function App() {
                         <a
                           className="button small"
                           href={job.output}
-                          download={videoDisplayName(job)}
-                          title={'下载为 ' + videoDisplayName(job)}
+                          download={videoFileName(job)}
+                          title={'下载为 ' + videoFileName(job)}
+                          onClick={(event) => {
+                            if (job.output)
+                              void saveFile(event, job.output, videoFileName(job));
+                          }}
                         >
                           {job.outputStale ? '旧版 MP4' : 'MP4'}
                         </a>
@@ -1059,7 +1267,15 @@ export function App() {
                         </button>
                       ) : null}
                       {job.srt && (
-                        <a className="text-button" href={job.srt} download>
+                        <a
+                          className="text-button"
+                          href={job.srt}
+                          download
+                          onClick={(event) => {
+                            if (job.srt)
+                              void saveFile(event, job.srt, fileNameFromUrl(job.srt));
+                          }}
+                        >
                           SRT
                         </a>
                       )}
@@ -1075,6 +1291,9 @@ export function App() {
                             title={
                               '下载' + translationLanguageLabel(item.language) + '字幕' +
                               (short ? '（' + short + '）' : '')
+                            }
+                            onClick={(event) =>
+                              void saveFile(event, item.url, fileNameFromUrl(item.url))
                             }
                           >
                             {translationLanguageLabel(item.language)} SRT{short ? ' · ' + short : ''}

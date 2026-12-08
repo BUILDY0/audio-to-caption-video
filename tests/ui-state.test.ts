@@ -1,5 +1,8 @@
 import { defaultForm, videoPropsSchema } from '../src/schema';
 import { validateTimeline } from '../src/caption-utils';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { ROOT } from '../server/paths';
 import type { Job } from '../server/batch';
 import {
   isRunning,
@@ -17,7 +20,7 @@ import {
   formatEfficiencyRatio,
   durationTooltip,
   videoFileName,
-  videoDisplayName,
+  createdAtLabel,
   type Model,
 } from '../web/ui-state';
 const job = (status: Job['status']): Job => ({
@@ -233,39 +236,23 @@ describe('任务详情展示辅助函数', () => {
     );
     expect(videoFileName({ ...job('pending'), stem: 'audio-ab12cd34' })).toBe('audio-ab12cd34.mp4');
   });
-  it('文件名按标题加完成时间生成，无完成时间的旧任务回退创建时间', () => {
-    const stamp = (iso: string) => {
-      const date = new Date(iso);
-      const pad = (n: number) => String(n).padStart(2, '0');
-      return (
-        String(date.getFullYear()) +
-        pad(date.getMonth() + 1) +
-        pad(date.getDate()) +
-        '-' +
-        pad(date.getHours()) +
-        pad(date.getMinutes()) +
-        pad(date.getSeconds())
-      );
-    };
-    const finishedAt = '2026-01-02T03:04:05.000Z';
-    expect(
-      videoDisplayName({
-        ...job('done'),
-        title: 'RV001 | Difficult Customer',
-        finishedAt,
-        createdAt: '2020-01-01T00:00:00.000Z',
-      }),
-    ).toBe('RV001 _ Difficult Customer_' + stamp(finishedAt) + '.mp4');
-    expect(videoDisplayName({ ...job('done'), title: 'a/b:c', finishedAt })).toBe(
-      'a_b_c_' + stamp(finishedAt) + '.mp4',
+  it('任务行显示名与下载名统一以产物文件名为基准', () => {
+    const app = readFileSync(path.join(ROOT, 'web/App.tsx'), 'utf8');
+    expect(app).not.toContain('videoDisplayName');
+    expect(app).toContain('download={videoFileName(job)}');
+    expect(app).toContain('{videoFileName(job)}');
+    expect(app).toContain('title={job.title || job.name}');
+  });
+  it('创建时间按本地时间展示，缺失或无效时用占位符', () => {
+    const iso = '2026-03-04T05:06:07.000Z';
+    const date = new Date(iso);
+    const pad = (n: number) => String(n).padStart(2, '0');
+    expect(createdAtLabel(iso)).toBe(
+      `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`,
     );
-    expect(
-      videoDisplayName({
-        ...job('awaiting-review'),
-        title: 'demo2',
-        createdAt: '2026-03-04T05:06:07.000Z',
-      }),
-    ).toBe('demo2_' + stamp('2026-03-04T05:06:07.000Z') + '.mp4');
+    expect(createdAtLabel('')).toBe('—');
+    expect(createdAtLabel(undefined)).toBe('—');
+    expect(createdAtLabel('not-a-date')).toBe('—');
   });
   it('覆盖预设时保留其他预设的图片地址', () => {
     const presets = {

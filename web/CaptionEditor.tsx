@@ -8,6 +8,7 @@ import {
   type CaptionFormat,
 } from './caption-files';
 import { insertCaptionRow } from './ui-state';
+import { saveBlob } from './save-file';
 type Props = {
   name: string;
   durationMs: number;
@@ -53,27 +54,39 @@ export function CaptionEditor({
   locked.current = busy;
   const [fileNotice, setFileNotice] = useState<{ text: string; error: boolean } | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
-  const download = (format: CaptionFormat) => {
+  const saving = useRef(false);
+  const download = async (format: CaptionFormat) => {
+    if (saving.current) return;
     if (!lines.length) {
       setFileNotice({ text: '当前编辑区没有字幕段可导出。', error: true });
       return;
     }
-    const url = URL.createObjectURL(
-      new Blob([toCaptionFile(lines, format)], {
-        type: format === 'srt' ? 'application/x-subrip;charset=utf-8' : 'text/plain;charset=utf-8',
-      }),
-    );
-    const anchor = document.createElement('a');
-    anchor.href = url;
-    anchor.download = captionFileName(name, format);
-    document.body.append(anchor);
-    anchor.click();
-    anchor.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 0);
-    setFileNotice({
-      text: `已导出 ${lines.length} 段为 ${format.toUpperCase()}，修改后可再用「导入并覆盖编辑内容」读回。`,
-      error: false,
+    saving.current = true;
+    const fileName = captionFileName(name, format);
+    const blob = new Blob([toCaptionFile(lines, format)], {
+      type: format === 'srt' ? 'application/x-subrip;charset=utf-8' : 'text/plain;charset=utf-8',
     });
+    try {
+      const outcome = await saveBlob(blob, fileName);
+      // Unsupported browsers (and picker failures) keep the original download behaviour.
+      if (outcome === 'unsupported' || outcome === 'error') {
+        const url = URL.createObjectURL(blob);
+        const anchor = document.createElement('a');
+        anchor.href = url;
+        anchor.download = fileName;
+        document.body.append(anchor);
+        anchor.click();
+        anchor.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 0);
+      }
+      if (outcome !== 'cancelled')
+        setFileNotice({
+          text: `已导出 ${lines.length} 段为 ${format.toUpperCase()}，修改后可再用「导入并覆盖编辑内容」读回。`,
+          error: false,
+        });
+    } finally {
+      saving.current = false;
+    }
   };
   const importFile = async (file: File) => {
     if (file.size > 2 * 1024 * 1024) {
@@ -182,10 +195,10 @@ export function CaptionEditor({
                 >
                   还原原始分段
                 </button>
-                <button className="button small" disabled={busy} onClick={() => download('srt')}>
+                <button className="button small" disabled={busy} onClick={() => void download('srt')}>
                   导出 SRT
                 </button>
-                <button className="button small" disabled={busy} onClick={() => download('txt')}>
+                <button className="button small" disabled={busy} onClick={() => void download('txt')}>
                   导出 TXT
                 </button>
                 <button

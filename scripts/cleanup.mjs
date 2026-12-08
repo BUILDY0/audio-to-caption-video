@@ -4,6 +4,7 @@ import path from 'node:path';
 const root = path.resolve(import.meta.dirname, '..');
 const DATA = path.join(root, '.data');
 const jobsFile = path.join(DATA, 'jobs.json');
+const mergesFile = path.join(DATA, 'merges.json');
 const uploads = path.join(DATA, 'uploads');
 const out = path.join(root, 'out');
 const DAY_MS = 24 * 3600 * 1000;
@@ -16,7 +17,7 @@ const usage = () =>
       '用法: node scripts/cleanup.mjs [--jobs] [--uploads] [--outputs] [--apply] [--all]',
       '  默认按顺序预览任务数据、上传素材和产物；--apply 才真正删除。',
       '  先清理 jobs.json：删除失败/取消的任务、创建时间超过一天的待校对任务，再只保留最新 50 条。',
-      '  随后清理上传素材和成片，默认保留剩余任务引用的文件；--all 连这些一起删除。',
+      '  随后清理上传素材和成片，默认保留剩余任务与合并记录引用的文件；--all 连这些一起删除。',
       '  .data/presets/（预设图片副本）永不清理；执行前请停止 npm run dev / npm run server。',
     ].join('\n'),
   );
@@ -47,6 +48,7 @@ async function readJson(file) {
   }
 }
 let jobs = (await readJson(jobsFile)) ?? [];
+const merges = (await readJson(mergesFile)) ?? [];
 const assetIndex = (await readJson(path.join(DATA, 'assets.json'))) ?? [];
 const mediaName = (url) => {
   if (typeof url !== 'string' || !url.includes('/media/')) return '';
@@ -174,6 +176,13 @@ if (!all && targets.some((target) => target === 'uploads' || target === 'outputs
       } catch {}
     }
   }
+  for (const record of merges) {
+    if (typeof record?.output !== 'string') continue;
+    try {
+      const name = decodeURIComponent(record.output.split('/').pop() ?? '');
+      if (/^merge-[\w-]+\.mp4$/.test(name)) protectedOutputs.add(name);
+    } catch {}
+  }
 }
 for (const target of targets.filter((target) => target !== 'jobs')) {
   const dir = target === 'uploads' ? uploads : out;
@@ -188,7 +197,7 @@ for (const target of targets.filter((target) => target !== 'jobs')) {
       candidates.length +
       ' 个文件 / ' +
       size(total) +
-      (all ? '' : '（已保留 jobs.json 引用的文件）'),
+      (all ? '' : '（已保留 jobs.json / merges.json 引用的文件）'),
   );
   for (const file of candidates.slice(0, 8)) console.log('  ' + file.name);
   if (candidates.length > 8) console.log('  … 其余 ' + (candidates.length - 8) + ' 个');

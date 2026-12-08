@@ -89,6 +89,8 @@ npm run server
 - 新批次和任务草稿独立；保存/渲染分离，旧成片不覆盖；ASR参数改变需重新转录。任务行「删除」需二次确认，删除会中止进行中的处理并清除该任务的编辑/校对草稿；已生成的 MP4 / SRT 文件由下次清理按引用回收。
 - 「渲染」选项卡可调视频编码（H.264/H.265）、CRF画质、编码预设、音频编码与码率、抓帧质量、像素格式、渲染线程和任务并发；只影响服务端Remotion出片，不改变实时预览，调整后需重新渲染任务。完整字段、组合约束、推荐组合与排错见 [渲染设置](docs/RENDER-SETTINGS.md)。
 - 任务行「翻译」把已生成字幕逐段保持时间轴译成目标语言，另存为 `out/<stem>.<语言>.<后端>.srt` 并在任务行下载；**不改原字幕、画面字幕和成片**。后端在「设置 → 翻译」选择，也可在任务行点「翻译」弹出的弹窗里临时切换（保存在本机浏览器），两者独立共存、同一语言可各生成一份：DeepL 在线翻译需 `ACV_DEEPL_API_KEY`（免费端点 `api-free.deepl.com`），字幕文本会发送给第三方；本地 LLM 走 OpenAI 兼容端点（默认 `http://127.0.0.1:11434/v1/chat/completions`、模型 `qwen3:4b-instruct-2507-q4_K_M`），可用 `ACV_LOCAL_LLM_URL` / `ACV_LOCAL_LLM_MODEL` / `ACV_LOCAL_LLM_API_KEY` / `ACV_TRANSLATE_GLOSSARY` 配置（Qwen3 默认自动加 `/no_think` 关闭思考模式以提速，可用 `ACV_LOCAL_LLM_NO_THINK=0` 关闭该行为），带前后文与术语表、文本不出网。凭据写在项目根目录 `.env.local` 或 `.env`，服务启动时由 Node 22 内置 `process.loadEnvFile` 读取，均被 `.gitignore` 排除；译文可用校对弹窗「导入 SRT」人工复核。
+- 「合并视频」在任务栏勾选 2–10 个**已生成成片**，按勾选先后编号（可用 ↑↓ 调整顺序）后一键合并：服务端用 Remotion 随包 ffmpeg 的 concat demuxer 做 `-c copy` 无损拼接，不重编码、不重新渲染，生成新的 `out/merge-<时间>-<ID>.mp4` 并在「合并成片」中下载，原视频不变。合并前用 ffprobe 校验各段编码/分辨率/帧率/音频布局一致，不一致会明确报错而不是产出花屏文件；记录存于 `.data/merges.json`，合并成片可在界面删除，也受清理脚本按引用保护。
+- 下载成片、SRT/TXT 字幕时，若浏览器支持 File System Access API（`showSaveFilePicker`），会弹出系统「另存为」对话框，建议文件名与产物名一致；需安全上下文（localhost/127.0.0.1 或 HTTPS），Chrome/Edge 桌面可用。Firefox/Safari 等不支持的浏览器自动沿用原来的直接下载，取消对话框不产生文件，写入失败也会降级为普通下载。
 - 「Remotion 工作台」按需启动3002并加载当前预览；**工作台修改不自动写回队列任务**。
 - 预设保存在浏览器 `localStorage` 的 `acv-presets`，不自动跨设备同步。保存预设时服务端会把引用的标题图/背景图复制到新的 **.data/presets/&lt;UUID&gt;/** 文件夹，并把预设里的图片地址改为 `/presets/…`；清理上传素材不会让预设图片失效。覆盖预设可通过「覆盖已有预设」下拉直接选名字，旧副本在没有其他预设引用时自动删除。
 
@@ -104,7 +106,7 @@ npm run server
 
 提交范围：源码、维护中的测试/脚本、当前文档、lockfile、公开且有许可证的字体。**忽略不等于删除**，本地个人资料/历史任务/成片仍保留。
 
-清理本地数据：`npm run dev` / `npm run server` 退出时（Ctrl+C、SIGTERM 或子进程退出）会自动执行 `node scripts/cleanup.mjs --apply`。脚本先精简 `.data/jobs.json`：删除全部失败/取消的任务、创建时间超过一天的待校对任务，再按创建时间只保留最新 50 条；随后删除 `.data/uploads/` 与 `out/` 中未被剩余任务引用的文件，并同步精简 `.data/assets.json`；不带 `--all`，剩余任务仍引用的素材和成片不会被删。手动清理（先停止服务）：`npm run clean` 默认只预览，追加 `-- --apply` 才删除；`npm run clean:jobs -- --apply` 只精简任务数据，`npm run clean:uploads -- --apply` 只清上传文件并同步精简 `.data/assets.json`，`npm run clean:outputs -- --apply` 只清 `out/`。默认保留 `jobs.json` 仍引用的音频、图片与成片，需要彻底清空时追加 `-- --all`（相关任务的下载/重试会失效）。**`.data/presets/` 的预设素材副本永远不清理**，删除预设图片请在 GUI 覆盖预设。
+清理本地数据：`npm run dev` / `npm run server` 退出时（Ctrl+C、SIGTERM 或子进程退出）会自动执行 `node scripts/cleanup.mjs --apply`。脚本先精简 `.data/jobs.json`：删除全部失败/取消的任务、创建时间超过一天的待校对任务，再按创建时间只保留最新 50 条；随后删除 `.data/uploads/` 与 `out/` 中未被剩余任务及 `.data/merges.json` 合并记录引用的文件，并同步精简 `.data/assets.json`；不带 `--all`，剩余任务仍引用的素材和成片（含合并成片）不会被删。手动清理（先停止服务）：`npm run clean` 默认只预览，追加 `-- --apply` 才删除；`npm run clean:jobs -- --apply` 只精简任务数据，`npm run clean:uploads -- --apply` 只清上传文件并同步精简 `.data/assets.json`，`npm run clean:outputs -- --apply` 只清 `out/`。默认保留 `jobs.json` 仍引用的音频、图片与成片，需要彻底清空时追加 `-- --all`（相关任务的下载/重试会失效）。**`.data/presets/` 的预设素材副本永远不清理**，删除预设图片请在 GUI 覆盖预设。
 
 模型缓存默认在项目内 **.cache/audio-caption-tool/**（ggml、CT2 模型与 whisper.cpp 引擎），Hugging Face 下载缓存在 **.cache/huggingface/**；两者都被 `.gitignore` 的 `/.cache/` 规则排除，不进 Git，也不占用 C 盘；新机器重新下载即可。不要把旧机器 .data/、.workbuddy/ 或个人音频复制进提交；预设图片副本在 `.data/` 内，同样只属于本机。
 

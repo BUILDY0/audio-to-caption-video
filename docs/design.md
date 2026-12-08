@@ -16,6 +16,7 @@ src/schema.ts定义参数和默认值；前端、后端、预览和工作台共�
 | server/models/   | 注册表、模型下载进度、完整性校验、ggml/CT2隔离          |
 | server/batch.ts  | 状态机、暂停校对、持久化、取消和重渲染                  |
 | server/render.ts | bundle复用、composition选择、编码参数归一化、MP4和静帧    |
+| server/merge.ts  | 成片顺序合并（concat流拷贝）、参数一致性校验、合并记录持久化 |
 | server/studio.ts | 本机工作台按需启动、当前props快照热更新                 |
 | scripts/         | 维护中的启动、自检、公开样本烟测/E2E和提交检查          |
 
@@ -42,6 +43,12 @@ pending → normalizing → transcribing → awaiting-review → render-pending 
 任务行「翻译」调用 `/api/jobs/:id/translate`（body 带 `targetLanguage` 与 `backend`）；`server/translate.ts` 用 `Translator` 接口注册两个独立 provider：`server/translate-deepl.ts`（免费计划端点 `api-free.deepl.com`）与 `server/translate-local-llm.ts`（OpenAI 兼容本机端点，分批带前文与术语表、严格校验 1:1 JSON 数组（模型漏条目时自动二分拆批重译，仍不一致才报错取消另存）；对 Qwen3 默认在 user 消息加 `/no_think` 关闭思考模式（OpenAI 兼容端点会忽略 `think` 参数），可用 `ACV_LOCAL_LLM_NO_THINK=0` 关闭）。`GET /api/translate/backends` 独立探测两者可用性，GUI「设置 → 翻译」选择后端并存入 `localStorage`，不进入 `FormSettings`；任务行「翻译」打开 `web/TranslateDialog.tsx` 居中小弹窗（复用 `.modal-overlay` / `.dialog-footer`，支持 Escape 关闭、焦点循环、body 滚动锁定），弹窗内可一并选目标语言与后端、查看各后端探测状态，提交后才调用翻译接口。`BatchQueue.translate()` 从注册表取 provider，读取 `job.props.lines`，`applyTranslations()` 保持段数与时间轴 1:1、只替换 `text`，再用 `toSrt()` 另存 `out/<stem>.<语言>.<后端>.srt`，引用（含 `backend`）写入 `job.translations` 并随 `emitChange()` 落盘；同一语言不同后端互不覆盖。凭据由服务启动时 `process.loadEnvFile` 从 `.env.local` / `.env` 加载。翻译不修改 `props.lines`、不进入 `pump()` 队列、不触发渲染；同一任务/后端/语言用内存集合防重复点击。`scripts/cleanup.mjs` 把 `job.translations[].url` 与 `job.output` / `job.srt` 一起计入保护集合。译文 SRT 段数与原字幕一致，可经校对弹窗「导入 SRT」人工复核。
 
 校对弹窗每次打开从 `job.props.lines`（已保存字幕）初始化编辑区；「暂存并预览」才生成前端草稿并只用于弹窗内预览，「保存字幕」通过 `/edit` 把草稿写回 `job.props.lines`（还原原始分段最终也写入该字段），「完成编辑」在草稿未保存时要求确认。工作台预览与 Remotion 工作台始终读取已保存字幕。
+
+## 成片合并
+
+「合并视频」是文件级操作，不进入 `pump()` 队列、不调用 `renderVideo()`。GUI 维护按勾选顺序的 `mergeSelection`，行内 checkbox 只对有 `job.output` 的任务开放，序号可 ↑↓ 调整；`POST /api/merges` 的 body 为 `{ids: string[]}`（2–10 个，顺序即播放顺序）。`MergeManager.create()` 把 `job.output` 经 `outputFilename()` 限制为 `/outputs/` 下单层 `.mp4`，用随包 ffprobe 校验各段的视频编码/宽高/帧率/像素格式与音频编码/采样率/声道数一致（`streamSignature()`），不一致时报错而不产出文件；随后把绝对路径写成 concat 列表，调用随包 ffmpeg `-f concat -safe 0 -c copy -n -movflags +faststart`，输出唯一名 `out/merge-<时间>-<ID>.mp4`，旧片不覆盖。
+
+记录写入 `.data/merges.json` 并随 `/api/batch/status` SSE 的 `merges` 字段推送；`GET /api/merges` 提供列表，`POST /api/merges/:id/delete` 只删除记录引用的合并成片。`scripts/cleanup.mjs` 把合并记录的 `output` 一并计入 `out/` 保护集合，`--all` 才会删除。合并产物不算 Job，因此不受重启中断标记、任务精简和状态机影响。
 
 ## 本地边界与迁移
 

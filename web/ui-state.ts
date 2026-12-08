@@ -89,27 +89,23 @@ export function videoFileName(job: Job) {
     return raw;
   }
 }
-function fileStamp(iso?: string) {
-  const parsed = iso ? new Date(iso) : new Date();
-  const date = Number.isNaN(parsed.getTime()) ? new Date() : parsed;
+/** 任务创建时间（本地时间）；缺失或非 ISO 时间时显示占位符。 */
+export function createdAtLabel(iso?: string) {
+  if (!iso) return '—';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '—';
   const pad = (n: number) => String(n).padStart(2, '0');
   return (
     String(date.getFullYear()) +
-    pad(date.getMonth() + 1) +
-    pad(date.getDate()) +
     '-' +
+    pad(date.getMonth() + 1) +
+    '-' +
+    pad(date.getDate()) +
+    ' ' +
     pad(date.getHours()) +
-    pad(date.getMinutes()) +
-    pad(date.getSeconds())
+    ':' +
+    pad(date.getMinutes())
   );
-}
-export function videoDisplayName(job: Job) {
-  const base =
-    (job.title || job.name)
-      .replace(/[<>:"/\\|?*\x00-\x1f]/g, '_')
-      .replace(/[. ]+$/, '')
-      .slice(0, 80) || 'video';
-  return base + '_' + fileStamp(job.finishedAt ?? job.createdAt) + '.mp4';
 }
 export function bytes(value: number | null) {
   return value === null

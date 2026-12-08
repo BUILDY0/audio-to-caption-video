@@ -9,6 +9,7 @@ import { ROOT, UPLOADS, PRESETS, OUT, initPaths } from './paths';
 import { loadAssets, saveUpload } from './assets';
 import { loadPresetAssets, queuePresetSave } from './presets';
 import { batchQueue } from './batch';
+import { mergeManager } from './merge';
 import { probeTranslators } from './translate';
 import { studioManager } from './studio';
 import { modelManager } from './models/manager';
@@ -32,6 +33,8 @@ const presetAssetSchema = z.object({
   keep: z.array(z.string().max(500)).max(1000).default([]),
   replace: z.array(z.string().max(500)).max(1000).default([]),
 });
+// ids are the play order: the first selected video plays first.
+const mergeSchema = z.object({ ids: z.array(z.string().min(1).max(100)).min(2).max(10) });
 export async function buildApp() {
   // Node 22 loads local credentials without a dependency; existing env vars take precedence.
   for (const name of ['.env.local', '.env']) {
@@ -43,6 +46,7 @@ export async function buildApp() {
   await loadAssets();
   await loadPresetAssets();
   await batchQueue.load();
+  await mergeManager.load();
   await ensureDemo();
   const app = Fastify({ logger: true, bodyLimit: 4 * 1024 * 1024 });
   app.addHook('onRequest', async (req, reply) => {
@@ -128,6 +132,13 @@ export async function buildApp() {
     return { settings: await queuePresetSave(settings, keep, replace) };
   });
   app.get('/api/batch', async () => ({ jobs: batchQueue.jobs }));
+  app.get('/api/merges', async () => ({ merges: mergeManager.merges }));
+  app.post('/api/merges', async (req) => ({
+    merge: await mergeManager.create(mergeSchema.parse(req.body).ids, batchQueue.jobs),
+  }));
+  app.post('/api/merges/:id/delete', async (req) =>
+    mergeManager.remove((req.params as { id: string }).id),
+  );
   app.post('/api/batch', async (req) => ({ jobs: batchQueue.submit(batchSchema.parse(req.body)) }));
   app.post('/api/transcribe', async (req) => {
     const body = batchSchema.parse(req.body);
@@ -198,16 +209,20 @@ export async function buildApp() {
     });
     const send = () => {
       if (!reply.raw.destroyed)
-        reply.raw.write('data: ' + JSON.stringify({ jobs: batchQueue.jobs }) + '\n\n');
+        reply.raw.write(
+          'data: ' + JSON.stringify({ jobs: batchQueue.jobs, merges: mergeManager.merges }) + '\n\n',
+        );
     };
     send();
     batchQueue.on('change', send);
+    mergeManager.on('change', send);
     const heartbeat = setInterval(() => {
       if (!reply.raw.destroyed) reply.raw.write(': keepalive\n\n');
     }, 15000);
     reply.raw.on('close', () => {
       clearInterval(heartbeat);
       batchQueue.off('change', send);
+      mergeManager.off('change', send);
     });
   });
   try {
