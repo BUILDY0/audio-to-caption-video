@@ -46,7 +46,16 @@ try {
       const b = Array.from(document.querySelectorAll('button')).find(
         (b) => b.textContent?.trim() === text,
       );
-      if (!b) throw new Error('找不到按钮 ' + text);
+      if (!b)
+        throw new Error(
+          '找不到按钮 ' +
+            text +
+            '；现有：' +
+            Array.from(document.querySelectorAll('button'))
+              .map((button) => button.textContent?.trim())
+              .filter(Boolean)
+              .join(' | '),
+        );
       b.click();
     }, text);
   const setValue = async (selector: string, value: string) =>
@@ -504,7 +513,7 @@ try {
   findings.push(
     '全屏分栏校对、时间复制与行操作、暂存草稿预览、保存失败不丢草稿、保存不关闭弹窗均正常',
   );
-  await click('字幕');
+  await click('画面');
   assert(
     await page.evaluate(
       () =>
@@ -537,7 +546,9 @@ try {
     );
   }
   assert.deepEqual(sizes[0], sizes[1]);
-  await click('保存并渲染');
+  await page.evaluate(() => {
+    document.querySelector<HTMLButtonElement>('.action-row .primary')!.click();
+  });
   await until(
     async () => {
       const job = await getJob(id);
