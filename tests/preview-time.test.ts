@@ -14,9 +14,9 @@ describe('固定预览contain排版', () => {
       expect(fit.width / fit.height).toBeCloseTo(width / height);
     }
   });
-  it('波形高度比原170px减少四分之一', () => {
-    expect(getVideoLayout(1920, 1080).waveformHeight).toBe(127.5);
-    expect(getVideoLayout(1280, 720).waveformHeight).toBe(85);
+  it('波形高度以100px为基准随分辨率比例缩放', () => {
+    expect(getVideoLayout(1920, 1080).waveformHeight).toBe(100);
+    expect(getVideoLayout(1280, 720).waveformHeight).toBeCloseTo(100 * (720 / 1080));
   });
 });
 describe('剩余播放时间', () => {
@@ -33,12 +33,14 @@ describe('剩余播放时间', () => {
   });
 });
 describe('剩余时间数字自适应字号', () => {
-  it('字号按进度条高度52%缩放，默认约66px而非32px', () => {
-    expect(remainingTimeTypography(127.5, 1776, 5).fontSize).toBeCloseTo(66.3);
-    expect(remainingTimeTypography(85, 624, 5).fontSize).toBeCloseTo(44.2);
+  it('字号按进度条高度52%缩放，1080p 为52px', () => {
+    const bar = getVideoLayout(1920, 1080).waveformHeight;
+    const smallBar = getVideoLayout(1280, 720).waveformHeight;
+    expect(remainingTimeTypography(bar, 1776, 5).fontSize).toBeCloseTo(52);
+    expect(remainingTimeTypography(smallBar, 624, 5).fontSize).toBeCloseTo(34.67);
   });
   it('长时间格式按预留宽度收敛，不挤占波形或换行', () => {
-    const value = remainingTimeTypography(127.5, 300, 8);
+    const value = remainingTimeTypography(getVideoLayout(1920, 1080).waveformHeight, 300, 8);
     expect(value.width).toBeLessThanOrEqual(120.01);
     expect(value.fontSize).toBeGreaterThan(0);
   });
