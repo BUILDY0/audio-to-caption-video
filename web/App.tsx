@@ -11,7 +11,6 @@ import {
   type FormSettings,
   type Caption,
 } from '../src/schema';
-import { validateTimeline } from '../src/caption-utils';
 import type { Asset } from '../server/assets';
 import type { Job } from '../server/batch';
 import { api, uploadFiles } from './api';
@@ -24,6 +23,7 @@ import {
   hasAsrChanges,
   transcriptionProblem,
   localUrl,
+  captionProblem,
   bytes,
   formatDuration,
   totalDurationMs,
@@ -37,6 +37,7 @@ import {
 } from './ui-state';
 type PendingAsset = Asset & { title: string };
 type Editor = { jobId: string; settings: FormSettings; lines: Caption[]; baseline: string };
+type CaptionDraft = { jobId: string; lines: Caption[] };
 type Notice = { text: string; error: boolean };
 export function App() {
   const [batchSettings, setBatchSettings] = useState<FormSettings>(defaultForm);
@@ -56,7 +57,9 @@ export function App() {
   const [notice, setNotice] = useState<Notice | null>(null),
     [studioBusy, setStudioBusy] = useState(false),
     [studioUrl, setStudioUrl] = useState('');
-  const [captionSnapshot, setCaptionSnapshot] = useState<Caption[] | null>(null),
+  // captionForm 是弹窗编辑区的数据（打开时从已保存字幕复制）；captionDraft 只在「暂存并预览」后产生。
+  const [captionForm, setCaptionForm] = useState<Caption[] | null>(null),
+    [captionDraft, setCaptionDraft] = useState<CaptionDraft | null>(null),
     [presetName, setPresetName] = useState('');
   const [presets, setPresets] = useState<Record<string, FormSettings>>(() => {
     try {
@@ -81,14 +84,16 @@ export function App() {
   );
   const asrChanged = Boolean(editing && hasAsrChanges(editing, form));
   const asrProblem = transcriptionProblem(form, models, backend);
-  let captionError = '';
-  if (editor && editing?.props) {
-    try {
-      validateTimeline(captionSchema.array().parse(editor.lines), editing.props.durationMs);
-    } catch (error) {
-      captionError = error instanceof Error ? error.message : '字幕时间不合法';
-    }
-  }
+  const activeDraft = captionDraft?.jobId === editor?.jobId ? captionDraft : null;
+  const captionDialogOpen = Boolean(captionForm && editor && editing?.props);
+  // 编辑区相对草稿（或已保存字幕）是否有未暂存的修改。
+  const captionChanged = Boolean(
+    captionForm &&
+    JSON.stringify(captionForm) !==
+      JSON.stringify(activeDraft?.lines ?? editing?.props?.lines ?? []),
+  );
+  const captionError =
+    captionForm && editing?.props ? captionProblem(captionForm, editing.props.durationMs) : '';
   const lock = Boolean(busy);
   const editable = Boolean(editing && canEditJob(editing));
   const renderDisabled =
@@ -104,7 +109,7 @@ export function App() {
       setEditor((old) => (old ? { ...old, settings: { ...old.settings, ...value } } : old));
     else setBatchSettings((old) => ({ ...old, ...value }));
   };
-  const patchLines = (lines: Caption[]) => setEditor((old) => (old ? { ...old, lines } : old));
+  const patchCaption = (lines: Caption[]) => setCaptionForm(lines);
   const refreshModels = async () => {
     try {
       setModels((await api<{ models: Model[] }>('/api/models/list')).models);
@@ -139,22 +144,21 @@ export function App() {
     };
   }, []);
   useEffect(() => {
-    if (!dirty) return;
+    if (!dirty && !captionDraft) return;
     const warn = (event: BeforeUnloadEvent) => {
       event.preventDefault();
     };
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
-  }, [dirty]);
+  }, [dirty, captionDraft]);
   const previewProps = useMemo(() => {
     const source = selected?.props ?? demoProps;
     const raw = editor?.settings ?? (selected?.props ? selected.settings : batchSettings);
     const validated = formSchema.safeParse(raw);
     if (validated.success) lastValid.current = validated.data;
     const settings = validated.success ? validated.data : lastValid.current;
-    const lines = (editor && selected?.id === editor.jobId ? editor.lines : source.lines).filter(
-      (line) => captionSchema.safeParse(line).success,
-    );
+    // 工作台预览始终使用任务已保存的字幕，校对草稿只作用于弹窗内预览。
+    const lines = source.lines.filter((line) => captionSchema.safeParse(line).success);
     return videoPropsSchema.parse({
       ...source,
       ...settings,
@@ -170,6 +174,13 @@ export function App() {
       titleImage: settings.titleImage ? localUrl(settings.titleImage) : null,
     });
   }, [editor, selected, batchSettings]);
+  // 弹窗预览使用暂存的草稿；未暂存时仍显示任务已保存的字幕。
+  const captionPreviewProps = useMemo(() => {
+    const lines = (activeDraft?.lines ?? editing?.props?.lines ?? []).filter(
+      (line) => captionSchema.safeParse(line).success,
+    );
+    return videoPropsSchema.parse({ ...previewProps, lines });
+  }, [previewProps, activeDraft, editing]);
   function canLeave() {
     return !lock && (!dirty || window.confirm('当前任务有未保存修改。放弃草稿并切换吗？'));
   }
@@ -177,16 +188,24 @@ export function App() {
     if (!canLeave()) return;
     setEditor(null);
     setSelectedId(undefined);
-    setCaptionSnapshot(null);
+    setCaptionForm(null);
+    setCaptionDraft(null);
     setNotice(null);
+  }
+  function openCaption() {
+    if (!editor || !editing?.props || lock) return;
+    // 每次打开都读取已保存字幕，而不是上次未保存的草稿。
+    setCaptionDraft(null);
+    setCaptionForm(editing.props.lines.map((line) => ({ ...line })));
   }
   function openJob(job: Job, caption = false) {
     if (job.id === editor?.jobId) {
-      if (caption && job.props) setCaptionSnapshot(editor.lines.map((line) => ({ ...line })));
+      if (caption) openCaption();
       return;
     }
     if (!canLeave()) return;
-    setCaptionSnapshot(null);
+    setCaptionForm(null);
+    setCaptionDraft(null);
     setSelectedId(job.id);
     setNotice(null);
     if (!canEditJob(job)) {
@@ -197,7 +216,7 @@ export function App() {
       lines = job.props?.lines.map((line) => ({ ...line })) ?? [];
     setEditor({ jobId: job.id, settings, lines, baseline: draftSignature(settings, lines) });
     setTab('video');
-    if (caption && job.props) setCaptionSnapshot(lines.map((line) => ({ ...line })));
+    if (caption && job.props) setCaptionForm(lines.map((line) => ({ ...line })));
   }
   async function upload(files: File[], target: 'audio' | 'title' | 'background' = 'audio') {
     if (!files.length || lock) return;
@@ -254,7 +273,7 @@ export function App() {
       setBusy(null);
     }
   }
-  async function saveTask(render = false, retranscribe = false) {
+  async function saveTask(render = false, retranscribe = false, captionOverride?: Caption[]) {
     if (!editor || !editing || lock) return;
     if (
       retranscribe &&
@@ -269,16 +288,16 @@ export function App() {
     try {
       const updated = await api<Job>('/api/jobs/' + editor.jobId + '/edit', {
         settings: formSchema.parse(editor.settings),
-        lines: editing.props ? editor.lines : undefined,
+        lines: editing.props ? (captionOverride ?? editor.lines) : undefined,
         render,
         retranscribe,
       });
       setJobs((old) => old.map((job) => (job.id === updated.id ? updated : job)));
-      setCaptionSnapshot(null);
       const settings = formSchema.parse({ ...updated.settings, title: updated.title });
       const lines = updated.props?.lines.map((line) => ({ ...line })) ?? [];
       if (retranscribe || !updated.props) {
         setEditor(null);
+        setCaptionForm(null);
       } else {
         setEditor({
           jobId: updated.id,
@@ -286,13 +305,17 @@ export function App() {
           lines,
           baseline: draftSignature(settings, lines),
         });
+        if (captionForm) setCaptionForm(lines.map((line) => ({ ...line })));
       }
+      setCaptionDraft(null);
       inform(
         render
           ? retranscribe
             ? '已提交重新转录。'
             : '已提交渲染，保留当前任务预览和设置；旧成片不会覆盖。'
-          : '修改已保存；点击渲染生成新成片。',
+          : captionForm
+            ? '草稿已保存为任务字幕，工作台预览与后续渲染都会使用这份字幕。'
+            : '修改已保存；点击渲染生成新成片。',
       );
     } catch (error) {
       inform(error instanceof Error ? error.message : String(error), true);
@@ -305,7 +328,8 @@ export function App() {
     if (editor?.jobId === job.id) {
       if (!canLeave()) return;
       setEditor(null);
-      setCaptionSnapshot(null);
+      setCaptionForm(null);
+      setCaptionDraft(null);
     }
     setBusy('job');
     setNotice(null);
@@ -327,16 +351,21 @@ export function App() {
     }
   }
   async function restoreOriginal() {
-    if (!editor || !editing?.sourceCaptions || lock) return;
-    if (!window.confirm('恢复原始分段会替换当前字幕草稿及文字校对，不会自动保存。继续吗？')) return;
+    if (!captionForm || !editor || !editing?.sourceCaptions || lock) return;
+    if (
+      !window.confirm(
+        '还原原始分段会替换编辑区当前的文字和时间轴，暂存并保存后才会写入任务。继续吗？',
+      )
+    )
+      return;
     setBusy('restore');
     try {
       const result = await api<{ lines: Caption[] }>(
         '/api/jobs/' + editor.jobId + '/original-segments',
         {},
       );
-      patchLines(result.lines);
-      inform('原始模型分段已恢复到草稿。');
+      setCaptionForm(result.lines);
+      inform('原始模型分段已填入编辑区；点击「暂存并预览」后再保存。');
     } catch (error) {
       inform(String(error), true);
     } finally {
@@ -385,10 +414,17 @@ export function App() {
       setBusy(null);
     }
   }
-  function cancelCaption() {
+  function stageDraft() {
+    if (!captionForm || !editor || !editing?.props || lock || captionError) return;
+    setCaptionDraft({ jobId: editor.jobId, lines: captionForm.map((line) => ({ ...line })) });
+    inform('草稿已暂存，右侧预览已更新；点击「保存字幕」后才会写入任务。');
+  }
+  function finishEditing() {
     if (lock) return;
-    if (editor && captionSnapshot) patchLines(captionSnapshot);
-    setCaptionSnapshot(null);
+    if (activeDraft && !window.confirm('有草稿没有保存，仍要退出校对吗？未保存的草稿将被丢弃。'))
+      return;
+    setCaptionForm(null);
+    setCaptionDraft(null);
   }
   const visibleJobs = [...jobs]
     .reverse()
@@ -603,7 +639,7 @@ export function App() {
                   <button
                     className="button full"
                     disabled={lock || !editable}
-                    onClick={() => setCaptionSnapshot(editor.lines.map((line) => ({ ...line })))}
+                    onClick={openCaption}
                   >
                     校对字幕 · {editor.lines.length} 段
                   </button>
@@ -689,7 +725,11 @@ export function App() {
               <div>
                 <h2>预览</h2>
                 <span className="preview-kind">
-                  {editor ? '任务草稿' : selected?.props ? '任务保存版本' : '样式示例 · 非转录结果'}
+                  {editor
+                    ? '任务已保存字幕'
+                    : selected?.props
+                      ? '任务保存版本'
+                      : '样式示例 · 非转录结果'}
                 </span>
               </div>
               <button
@@ -713,7 +753,7 @@ export function App() {
               )}
               <span>
                 {editor
-                  ? '保存并渲染后生成新文件，旧成片保留。'
+                  ? '字幕始终取已保存版本；保存并渲染后生成新文件，旧成片保留。'
                   : selected?.props
                     ? selected.name
                     : '修改设置可实时预览。'}
@@ -932,7 +972,11 @@ export function App() {
       />
       {notice && (
         <div
-          className={'notification' + (notice.error ? ' error' : '')}
+          className={
+            'notification' +
+            (notice.error ? ' error' : '') +
+            (captionDialogOpen ? ' with-dialog' : '')
+          }
           role={notice.error ? 'alert' : 'status'}
         >
           <span>{notice.text}</span>
@@ -941,20 +985,23 @@ export function App() {
           </button>
         </div>
       )}
-      {captionSnapshot && editor && editing?.props && (
+      {captionDialogOpen && captionForm && editing?.props && (
         <CaptionEditor
           name={editing.name}
           durationMs={editing.props.durationMs}
-          lines={editor.lines}
-          setLines={patchLines}
+          lines={captionForm}
+          setLines={patchCaption}
+          previewProps={captionPreviewProps}
+          hasDraft={Boolean(activeDraft)}
+          formChanged={captionChanged}
           busy={lock}
           error={captionError}
           serverError={notice?.error ? notice.text : ''}
           renderDisabled={renderDisabled}
-          onCancel={cancelCaption}
-          onDone={() => setCaptionSnapshot(null)}
-          onSave={() => void saveTask()}
-          onRender={() => void saveTask(true)}
+          onStage={stageDraft}
+          onCancel={finishEditing}
+          onSave={() => void saveTask(false, false, activeDraft?.lines)}
+          onRender={() => void saveTask(true, false, activeDraft?.lines)}
           onRestore={() => void restoreOriginal()}
           hasOriginal={Boolean(editing.sourceCaptions)}
         />

@@ -1,4 +1,5 @@
-import { formSchema, type FormSettings, type Caption } from '../src/schema';
+import { captionSchema, formSchema, type FormSettings, type Caption } from '../src/schema';
+import { validateTimeline } from '../src/caption-utils';
 import type { Job } from '../server/batch';
 export type Model = {
   id: string;
@@ -91,6 +92,32 @@ export function bytes(value: number | null) {
 }
 export const draftSignature = (settings: FormSettings, lines: Caption[]) =>
   JSON.stringify({ settings: formSchema.parse(settings), lines });
+/** 编辑区字幕的可读校验提示，空文字与越界时间分别说明。 */
+export function captionProblem(lines: Caption[], durationMs: number) {
+  const parsed = captionSchema.array().safeParse(lines);
+  if (!parsed.success) return '每行字幕都要填写文字，且结束时间必须晚于开始时间。';
+  try {
+    validateTimeline(parsed.data, durationMs);
+    return '';
+  } catch (error) {
+    return error instanceof Error ? error.message : '字幕时间不合法';
+  }
+}
+/** 在当前段的半程插入空行，自动平分时间轴，避免产生重叠或越界。 */
+export function insertCaptionRow(lines: Caption[], index: number, below: boolean) {
+  const line = lines[index];
+  if (!line || line.endMs - line.startMs < 2) return lines;
+  const mid = line.startMs + Math.floor((line.endMs - line.startMs) / 2);
+  const current = below ? { ...line, endMs: mid } : { ...line, startMs: mid };
+  const inserted = below
+    ? { text: '', startMs: mid, endMs: line.endMs }
+    : { text: '', startMs: line.startMs, endMs: mid };
+  return [
+    ...lines.slice(0, index),
+    ...(below ? [current, inserted] : [inserted, current]),
+    ...lines.slice(index + 1),
+  ];
+}
 // Preset image URLs that must survive server-side pruning of copied preset assets.
 export function presetImageUrls(presets: Record<string, FormSettings>, exclude?: string) {
   return Object.entries(presets)
@@ -134,8 +161,7 @@ export function backendModel(
     backend === 'cpu'
       ? selected?.cpuModelId
       : (models.find((m) => m.engine === 'gpu' && m.cpuModelId === selected?.id && m.installed)
-          ?.id ??
-        models.find((m) => m.engine === 'gpu' && m.cpuModelId === selected?.id)?.id);
+          ?.id ?? models.find((m) => m.engine === 'gpu' && m.cpuModelId === selected?.id)?.id);
   return (
     models.find((m) => m.id === corresponding)?.id ??
     models.find((m) => m.engine === desired && m.installed)?.id ??

@@ -1,4 +1,5 @@
 import { defaultForm } from '../src/schema';
+import { validateTimeline } from '../src/caption-utils';
 import type { Job } from '../server/batch';
 import {
   isRunning,
@@ -7,6 +8,8 @@ import {
   backendModel,
   transcriptionProblem,
   draftSignature,
+  captionProblem,
+  insertCaptionRow,
   presetImageUrls,
   formatDuration,
   totalDurationMs,
@@ -97,6 +100,39 @@ describe('本地GUI模式与动作', () => {
       draftSignature(defaultForm, [{ ...lines[0], text: 'edited' }]),
     );
   });
+  it('字幕编辑校验区分空文字和越界时间', () => {
+    const lines = [{ text: 'test', startMs: 0, endMs: 1000 }];
+    expect(captionProblem(lines, 2000)).toBe('');
+    expect(captionProblem([{ ...lines[0], text: '' }], 2000)).toContain('填写文字');
+    expect(captionProblem([{ ...lines[0], startMs: 1200 }], 2000)).toContain('结束时间');
+    expect(captionProblem([{ ...lines[0], endMs: 3000 }], 2000)).toContain('不超过音频时长');
+    expect(captionProblem([...lines, { text: 'next', startMs: 900, endMs: 1500 }], 2000)).toContain(
+      '不重叠',
+    );
+  });
+  it('上/下增加一行平分当前段时间轴且不产生重叠', () => {
+    const lines = [
+      { text: 'A', startMs: 0, endMs: 1000 },
+      { text: 'B', startMs: 1000, endMs: 3000 },
+    ];
+    const above = insertCaptionRow(lines, 1, false);
+    expect(above.map((l) => [l.startMs, l.endMs])).toEqual([
+      [0, 1000],
+      [1000, 2000],
+      [2000, 3000],
+    ]);
+    expect(above.map((l) => l.text)).toEqual(['A', '', 'B']);
+    expect(() => validateTimeline(above, 3000)).not.toThrow();
+    const below = insertCaptionRow(lines, 0, true);
+    expect(below.map((l) => [l.startMs, l.endMs])).toEqual([
+      [0, 500],
+      [500, 1000],
+      [1000, 3000],
+    ]);
+    expect(below.map((l) => l.text)).toEqual(['A', '', 'B']);
+    expect(() => validateTimeline(below, 3000)).not.toThrow();
+    expect(insertCaptionRow([{ text: 'tiny', startMs: 0, endMs: 1 }], 0, true)).toHaveLength(1);
+  });
   it('多个GPU模型共享CPU回退时优先已安装的', () => {
     const shared: Model[] = [
       {
@@ -147,9 +183,7 @@ describe('任务详情展示辅助函数', () => {
         finishedAt: '2026-01-01T00:01:23.000Z',
       }),
     ).toBe(57_200);
-    expect(
-      totalDurationMs({ ...job('awaiting-review'), transcriptionMs: 5_600 }),
-    ).toBeUndefined();
+    expect(totalDurationMs({ ...job('awaiting-review'), transcriptionMs: 5_600 })).toBeUndefined();
     expect(
       totalDurationMs({
         ...job('done'),
@@ -162,12 +196,10 @@ describe('任务详情展示辅助函数', () => {
     expect(
       videoFileName({ ...job('done'), output: '/outputs/audio-ab12cd34.mp4', stem: 'other' }),
     ).toBe('audio-ab12cd34.mp4');
-    expect(
-      videoFileName({ ...job('done'), output: '/outputs/%E4%B8%AD%E6%96%87.mp4' }),
-    ).toBe('中文.mp4');
-    expect(videoFileName({ ...job('pending'), stem: 'audio-ab12cd34' })).toBe(
-      'audio-ab12cd34.mp4',
+    expect(videoFileName({ ...job('done'), output: '/outputs/%E4%B8%AD%E6%96%87.mp4' })).toBe(
+      '中文.mp4',
     );
+    expect(videoFileName({ ...job('pending'), stem: 'audio-ab12cd34' })).toBe('audio-ab12cd34.mp4');
   });
   it('文件名按标题加完成时间生成，无完成时间的旧任务回退创建时间', () => {
     const stamp = (iso: string) => {

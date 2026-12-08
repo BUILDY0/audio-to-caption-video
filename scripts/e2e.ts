@@ -225,7 +225,42 @@ try {
     () => page.evaluate(() => Boolean(document.querySelector('.caption-dialog'))),
     '队列校对',
   );
-  await click('完成校对');
+  // 校对弹窗全屏左右分栏、右侧预览与 0.1 步长、行操作
+  const layout = await page.evaluate(() => ({
+    split: Boolean(document.querySelector('.caption-dialog .dialog-body .caption-preview-pane')),
+    stages: document.querySelectorAll('.caption-dialog [data-preview-stage]').length,
+    step: document.querySelector<HTMLInputElement>('input[aria-label="第1行结束时间"]')!.step,
+    rowActions: Array.from(document.querySelectorAll('.caption-row-actions .text-button')).map(
+      (b) => b.textContent,
+    ),
+    copy: Array.from(document.querySelectorAll('button')).some(
+      (b) => b.textContent === '复制当前时间',
+    ),
+  }));
+  assert(layout.split && layout.stages === 1, '弹窗内有独立视频预览区');
+  assert.equal(layout.step, '0.1');
+  assert(layout.rowActions.includes('上增加一行') && layout.rowActions.includes('下增加一行'));
+  assert(layout.copy, '支持复制当前时间');
+  await until(
+    () =>
+      page.evaluate(
+        () =>
+          !Array.from(document.querySelectorAll<HTMLButtonElement>('button')).find(
+            (b) => b.textContent === '复制当前时间',
+          )!.disabled,
+      ),
+    '弹窗预览播放器就绪',
+  );
+  await click('复制当前时间');
+  await until(
+    () => page.evaluate(() => Boolean(document.querySelector('.caption-preview-feedback'))),
+    '复制当前时间反馈',
+  );
+  await click('完成编辑');
+  await until(
+    () => page.evaluate(() => !document.querySelector('.caption-dialog')),
+    '完成编辑关闭',
+  );
   await click('画面');
   await setValue('input[aria-label="标题"]', '任务标题 B');
   await until(
@@ -263,7 +298,11 @@ try {
         )!.disabled,
     ),
   );
-  await click('取消字幕修改');
+  await click('完成编辑');
+  await until(
+    () => page.evaluate(() => !document.querySelector('.caption-dialog')),
+    '无草稿直接退出',
+  );
   await page.evaluate(() => {
     Array.from(document.querySelectorAll('button'))
       .find((b) => b.textContent?.startsWith('校对字幕 ·'))!
@@ -274,8 +313,35 @@ try {
       (text) => document.querySelector<HTMLTextAreaElement>('.caption-edit')!.value === text,
       text,
     ),
+    '每次打开读取已保存字幕',
+  );
+  assert(
+    await page.evaluate(
+      () =>
+        document.querySelector('.caption-dialog .preview-kind')?.textContent === '任务已保存字幕',
+    ),
+    '未暂存不产生草稿',
   );
   await setValue('textarea.caption-edit', text + ' · 简化GUI校对');
+  await click('暂存并预览');
+  await until(
+    () =>
+      page.evaluate(
+        () => document.querySelector('.caption-dialog .preview-kind')?.textContent === '草稿版本',
+      ),
+    '暂存后预览应用草稿',
+  );
+  assert(
+    await page.evaluate(() => Boolean(document.querySelector('.caption-dialog'))),
+    '暂存不关闭弹窗',
+  );
+  assert(
+    await page.evaluate(
+      () =>
+        document.querySelector('.preview-panel .preview-kind')?.textContent === '任务已保存字幕',
+    ),
+    '工作台预览仍为已保存字幕',
+  );
   await page.evaluate(() => {
     const actual = window.fetch;
     let once = true;
@@ -308,12 +374,30 @@ try {
     ),
   );
   await click('保存字幕');
-  await until(() => page.evaluate(() => !document.querySelector('.caption-dialog')), '重试保存');
+  await until(async () => {
+    const job = await getJob(id);
+    return job.props!.lines[0].text.includes('简化GUI校对');
+  }, '重试保存');
+  await until(
+    () =>
+      page.evaluate(() => document.querySelector('.draft-badge')?.textContent === '读取已保存字幕'),
+    '草稿保存后状态复位',
+  );
+  assert(
+    await page.evaluate(() => Boolean(document.querySelector('.caption-dialog'))),
+    '保存不关闭弹窗',
+  );
   const saved = await getJob(id);
-  assert(saved.props!.lines[0].text.includes('简化GUI校对'));
   assert.equal(saved.title, '任务标题 B');
   assert.equal(saved.status, 'ready');
-  findings.push('字幕时间校验、取消回滚、保存失败不丢草稿、重试保存均正常，保存不自动渲染');
+  await click('完成编辑');
+  await until(
+    () => page.evaluate(() => !document.querySelector('.caption-dialog')),
+    '保存后完成编辑',
+  );
+  findings.push(
+    '全屏分栏校对、时间复制与行操作、暂存草稿预览、保存失败不丢草稿、保存不关闭弹窗均正常',
+  );
   await click('字幕');
   assert(
     await page.evaluate(
