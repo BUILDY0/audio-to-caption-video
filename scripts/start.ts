@@ -1,23 +1,34 @@
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import { runCleanupOnExit } from '../server/process';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const node = process.execPath;
 const children = [
   spawn(node, ['--import', 'tsx', path.join(root, 'server/index.ts')], {
     cwd: root,
     stdio: 'inherit',
+    env: { ...process.env, ACV_START_WRAPPER: '1' },
   }),
   spawn(node, [path.join(root, 'node_modules/vite/bin/vite.js'), '--host', '127.0.0.1'], {
     cwd: root,
     stdio: 'inherit',
   }),
 ];
+const exits = children.map(
+  (child) =>
+    new Promise<void>((resolve) => {
+      if (child.exitCode !== null || child.signalCode !== null) return resolve();
+      child.once('close', () => resolve());
+    }),
+);
 let stopping = false;
 const stop = () => {
   if (stopping) return;
   stopping = true;
   for (const child of children) child.kill();
+  // cleanup.mjs --apply refuses to run while the API is still listening.
+  void Promise.all(exits).then(runCleanupOnExit);
 };
 for (const child of children) {
   child.on('error', (e) => {

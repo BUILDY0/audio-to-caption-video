@@ -17,6 +17,7 @@ import { videoPropsSchema, formSchema } from '../src/schema';
 import { getWhisperExecutablePath } from './asr/whisper-cpp';
 import { WHISPER_HOME } from './paths';
 import { WHISPER_VERSION } from './asr/whisper-cpp';
+import { runCleanupOnExit } from './process';
 const idSchema = z.object({ id: z.string().min(1).max(100) });
 const batchSchema = z.object({
   files: z
@@ -197,11 +198,16 @@ export async function buildApp() {
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const app = await buildApp();
   await app.listen({ port: 3001, host: '127.0.0.1' });
+  let stopping = false;
   const stop = async () => {
+    if (stopping) return;
+    stopping = true;
     for (const job of batchQueue.jobs)
       if (['normalizing', 'transcribing', 'rendering'].includes(job.status))
         batchQueue.cancel(job.id);
     await app.close();
+    // scripts/start.ts cleans up itself once all of its children have exited.
+    if (!process.env.ACV_START_WRAPPER) await runCleanupOnExit();
     process.exit(0);
   };
   process.on('SIGTERM', stop);

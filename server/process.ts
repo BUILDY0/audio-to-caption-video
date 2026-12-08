@@ -1,4 +1,24 @@
 import { spawn } from 'node:child_process';
+import path from 'node:path';
+import { ROOT } from './paths';
+// Runs after the API has released port 3001: cleanup.mjs refuses --apply while it is up.
+export function runCleanupOnExit() {
+  return new Promise<void>((resolve) => {
+    const child = spawn(process.execPath, [path.join(ROOT, 'scripts/cleanup.mjs'), '--apply'], {
+      cwd: ROOT,
+      stdio: 'inherit',
+      windowsHide: true,
+    });
+    child.on('error', (err) => {
+      console.error('退出清理失败: ' + err.message);
+      resolve();
+    });
+    child.on('exit', (code) => {
+      if (code) console.error('退出清理未完成，退出码 ' + code);
+      resolve();
+    });
+  });
+}
 export function runProcess(
   command: string,
   args: string[],
