@@ -145,12 +145,20 @@ export async function buildApp() {
       .parse(req.body);
     return batchQueue.edit((req.params as { id: string }).id, input);
   });
+  app.post('/api/jobs/:id/review', async (req) => {
+    const { review } = z.object({ review: z.boolean() }).parse(req.body);
+    return batchQueue.setReview((req.params as { id: string }).id, review);
+  });
   app.post('/api/jobs/:id/cancel', async (req) =>
     batchQueue.cancel((req.params as { id: string }).id),
   );
   app.post('/api/jobs/:id/retry', async (req) =>
     batchQueue.retry((req.params as { id: string }).id),
   );
+  app.post('/api/jobs/:id/delete', async (req) => {
+    batchQueue.remove((req.params as { id: string }).id);
+    return { ok: true };
+  });
   app.post('/api/render', async (req) => {
     const { id } = idSchema.parse(req.body);
     const job = batchQueue.get(id);

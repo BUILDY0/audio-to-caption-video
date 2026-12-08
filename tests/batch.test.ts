@@ -96,6 +96,111 @@ describe('批量队列状态机（注入模拟外部引擎）', () => {
     expect(jobs[0].stem).not.toBe(jobs[1].stem);
   });
 });
+describe('转录中调整是否等待校对', () => {
+  const gated = () => {
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const queue = createQueue({
+      selectAdapter: async () => ({
+        adapter: {
+          id: 'whisper-cpp',
+          isAvailable: async () => true,
+          transcribe: async () => {
+            await gate;
+            return [{ text: 'original', startMs: 0, endMs: 1000 }];
+          },
+        },
+        modelId: 'tiny.en',
+      }),
+    });
+    return { queue, release };
+  };
+  it('转录中关闭需校对，完成后直接渲染并推送队列变更', async () => {
+    const { queue, release } = gated();
+    const [job] = queue.submit({ files: [{ assetId: 'a' }], settings: defaultForm });
+    await until(() => job.status === 'transcribing');
+    const changes: boolean[] = [];
+    queue.on('change', (jobs: typeof queue.jobs) => changes.push(jobs[0].settings.review));
+    queue.setReview(job.id, false);
+    expect(job.settings.review).toBe(false);
+    expect(changes).toEqual([false]);
+    release();
+    await until(() => job.status === 'done');
+    expect(job.output).toMatch(/mp4$/);
+  });
+  it('转录中重新开启需校对，完成后停在待校对', async () => {
+    const { queue, release } = gated();
+    const [job] = queue.submit({
+      files: [{ assetId: 'a' }],
+      settings: { ...defaultForm, review: false },
+    });
+    await until(() => job.status === 'transcribing');
+    queue.setReview(job.id, true);
+    expect(job.settings.review).toBe(true);
+    release();
+    await until(() => job.status === 'awaiting-review');
+    expect(job.props?.lines[0].text).toBe('original');
+    queue.approve(job.id, job.props!.lines);
+    await until(() => job.status === 'done');
+  });
+  it('转录完成后拒绝调整，且不改动任务', async () => {
+    const queue = createQueue();
+    const [job] = queue.submit({ files: [{ assetId: 'a' }], settings: defaultForm });
+    await until(() => job.status === 'awaiting-review');
+    const before = JSON.stringify(job);
+    expect(() => queue.setReview(job.id, false)).toThrow('转录完成前');
+    expect(JSON.stringify(job)).toBe(before);
+  });
+});
+describe('删除任务', () => {
+  it('从队列移除并推送变更，重复删除被拒绝', async () => {
+    const queue = createQueue();
+    const [job] = queue.submit({ files: [{ assetId: 'a' }], settings: defaultForm });
+    await until(() => job.status === 'awaiting-review');
+    const snapshots: string[][] = [];
+    queue.on('change', (jobs: typeof queue.jobs) => snapshots.push(jobs.map((j) => j.id)));
+    expect(queue.remove(job.id).id).toBe(job.id);
+    expect(queue.jobs).toHaveLength(0);
+    expect(snapshots).toEqual([[]]);
+    expect(() => queue.get(job.id)).toThrow('任务不存在');
+    expect(() => queue.remove(job.id)).toThrow('任务不存在');
+  });
+  it('删除转录中的任务会中止转录，且不会回到队列', async () => {
+    let signal: AbortSignal | undefined;
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const queue = createQueue({
+      selectAdapter: async (req) => {
+        signal = req.signal;
+        return {
+          adapter: {
+            id: 'whisper-cpp',
+            isAvailable: async () => true,
+            transcribe: async () => {
+              await gate;
+              return [{ text: 'original', startMs: 0, endMs: 1000 }];
+            },
+          },
+          modelId: 'tiny.en',
+        };
+      },
+    });
+    const [job] = queue.submit({ files: [{ assetId: 'a' }], settings: defaultForm });
+    await until(() => job.status === 'transcribing');
+    const snapshots: string[][] = [];
+    queue.on('change', (jobs: typeof queue.jobs) => snapshots.push(jobs.map((j) => j.id)));
+    queue.remove(job.id);
+    expect(signal?.aborted).toBe(true);
+    release();
+    await until(() => snapshots.length >= 2);
+    expect(snapshots.every((ids) => !ids.includes(job.id))).toBe(true);
+    expect(queue.jobs).toHaveLength(0);
+  });
+});
 describe('单任务编辑和重新渲染', () => {
   it('已完成任务支持修改画布/标题/字幕并生成新输出', async () => {
     const queue = createQueue();

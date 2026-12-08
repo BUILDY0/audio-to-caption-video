@@ -65,7 +65,7 @@ EncodingOptions（7 项）+ 服务端注入项 ─→ 满足 RenderMediaOptions 
 | `remainingTimeColor`、`showRemainingTime` | 同上 | `zColor().nullable()` 默认 `null`（跟随 `captionColor`）；`boolean` 默认 `true` | 底部倒计时数字配色与显隐 | 「画面」→ 底部设置 → 倒计时数字 |
 | `durationMs`、`lines`、`audioSrc` | 仅 `VideoProps` | 服务端生成，不在 `FormSettings` | 决定时长、总帧数、音轨与字幕 | 来自音频与转录，不可在表单配置 |
 | `backend`、`modelId`、`language`、`speechStartSec` | `formSchema.extend` | 见 `src/schema.ts` | 只影响转录；改变后需重新转录，不能直接渲染旧字幕 | 「转录」 |
-| `review` | `formSchema.extend` | `boolean`，默认 `true` | 转录后是否暂停等待人工校对 | 操作栏「转录后先校对」 |
+| `review` | `formSchema.extend` | `boolean`，默认 `true` | 转录后是否暂停等待人工校对 | 操作栏「转录后先校对」；任务「转录中」时的「需校对」开关 |
 
 ### 2.4 `renderMedia()` 实际调用参数全表
 

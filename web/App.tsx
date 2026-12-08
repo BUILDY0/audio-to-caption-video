@@ -342,6 +342,47 @@ export function App() {
       setBusy(null);
     }
   }
+  async function deleteJob(job: Job) {
+    if (lock) return;
+    if (
+      !window.confirm(
+        '确定删除任务「' +
+          job.name +
+          '」吗？任务记录会从队列移除并丢弃未保存草稿；正在处理会中止，已生成的 MP4 / SRT 文件保留到下次清理。',
+      )
+    )
+      return;
+    setBusy('delete');
+    setNotice(null);
+    try {
+      await api('/api/jobs/' + job.id + '/delete', {});
+      setJobs((old) => old.filter((j) => j.id !== job.id));
+      if (selectedId === job.id || editor?.jobId === job.id) {
+        setSelectedId(undefined);
+        setEditor(null);
+        setCaptionForm(null);
+        setCaptionDraft(null);
+      }
+      inform('已删除任务「' + job.name + '」。');
+    } catch (error) {
+      inform(String(error), true);
+    } finally {
+      setBusy(null);
+    }
+  }
+  async function setJobReview(job: Job, review: boolean) {
+    if (lock) return;
+    setBusy('review');
+    setNotice(null);
+    try {
+      const updated = await api<Job>('/api/jobs/' + job.id + '/review', { review });
+      setJobs((old) => old.map((j) => (j.id === job.id ? updated : j)));
+    } catch (error) {
+      inform(String(error), true);
+    } finally {
+      setBusy(null);
+    }
+  }
   async function modelAction(kind: 'download' | 'cancel', id: string) {
     try {
       await api('/api/models/' + kind, { id });
@@ -886,6 +927,19 @@ export function App() {
                           <small>{job.progress}%</small>
                         </div>
                       )}
+                      {job.status === 'transcribing' && (
+                        <label className="job-review" title="转录完成后是否等待人工校对">
+                          <input
+                            type="checkbox"
+                            role="switch"
+                            aria-label="需校对"
+                            checked={job.settings.review}
+                            disabled={lock}
+                            onChange={(e) => void setJobReview(job, e.target.checked)}
+                          />
+                          需校对
+                        </label>
+                      )}
                     </div>
                     <div className="job-actions">
                       {canEditJob(job) ? (
@@ -929,6 +983,14 @@ export function App() {
                           SRT
                         </a>
                       )}
+                      <button
+                        disabled={lock}
+                        className="text-button danger"
+                        aria-label={'删除任务 ' + job.name}
+                        onClick={() => void deleteJob(job)}
+                      >
+                        删除
+                      </button>
                     </div>
                   </article>
                 ))

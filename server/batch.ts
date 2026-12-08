@@ -258,6 +258,15 @@ export class BatchQueue extends EventEmitter {
     if (input.render) this.pump();
     return job;
   }
+  /** 转录完成前调整是否等待人工校对；execute 在写入 props 后读取最新的 settings.review。 */
+  setReview(id: string, review: boolean) {
+    const job = this.get(id);
+    if (!['pending', 'normalizing', 'transcribing'].includes(job.status))
+      throw new Error('只有转录完成前可以调整是否等待校对');
+    if (job.settings.review === review) return job;
+    this.update(job, { settings: { ...job.settings, review } });
+    return job;
+  }
   retry(id: string) {
     const job = this.get(id);
     return this.edit(id, {
@@ -272,6 +281,14 @@ export class BatchQueue extends EventEmitter {
     this.controllers.get(id)?.abort();
     this.update(job, { status: 'cancelled', stage: '已取消' });
     this.pump();
+    return job;
+  }
+  /** 删除任务记录：先中止进行中的计算，再移出队列并落盘；产物文件由清理脚本按引用回收。 */
+  remove(id: string) {
+    const job = this.get(id);
+    this.controllers.get(id)?.abort();
+    this.jobs.splice(this.jobs.indexOf(job), 1);
+    this.emitChange();
     return job;
   }
   get(id: string) {
