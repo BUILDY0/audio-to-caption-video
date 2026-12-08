@@ -148,79 +148,78 @@ export function CaptionEditor({
         aria-labelledby="caption-dialog-title"
       >
         <header className="dialog-header">
-          <div>
-            <h2 id="caption-dialog-title">字幕校对</h2>
-            <p>
+          <h2 id="caption-dialog-title">字幕校对</h2>
+          <p className="dialog-header-meta">
+            <span className="dialog-header-name" title={name}>
               {name} · {lines.length} 段
-              <span className={'draft-badge' + (hasDraft ? ' staged' : '')}>
-                {hasDraft ? '草稿已暂存' : '读取已保存字幕'}
-              </span>
-            </p>
-          </div>
-          <button
-            className="button primary"
-            disabled={busy || Boolean(error)}
-            title="把当前编辑内容存为草稿并刷新右侧预览，不关闭弹窗"
-            onClick={onStage}
-          >
-            暂存并预览
-          </button>
-        </header>
-        <div className="caption-toolbar">
-          <span className="toolbar-label">分段与文件</span>
-          <button
-            className="button small"
-            disabled={busy || !hasOriginal}
-            title="用模型原始分段替换编辑区内容，暂存并保存后才生效"
-            onClick={onRestore}
-          >
-            还原原始分段
-          </button>
-          <span className="toolbar-divider" />
-          <button className="button small" disabled={busy} onClick={() => download('srt')}>
-            导出 SRT
-          </button>
-          <button className="button small" disabled={busy} onClick={() => download('txt')}>
-            导出 TXT
-          </button>
-          <button
-            className="button small"
-            disabled={busy}
-            title="导入 SRT / TXT 并覆盖当前编辑内容，不会自动保存"
-            onClick={() => fileInput.current?.click()}
-          >
-            导入并覆盖编辑内容
-          </button>
-          <input
-            ref={fileInput}
-            className="hidden"
-            type="file"
-            accept=".srt,.txt,text/plain,application/x-subrip"
-            disabled={busy}
-            onChange={(event) => {
-              const file = event.target.files?.[0];
-              event.target.value = '';
-              if (file) void importFile(file);
-            }}
-          />
-          {fileNotice && (
-            <span
-              className={'caption-file-feedback' + (fileNotice.error ? ' error-text' : '')}
-              role={fileNotice.error ? 'alert' : 'status'}
-            >
-              {fileNotice.text}
             </span>
-          )}
-        </div>
-        <div className="dialog-info">
-          左侧编辑文字与时间轴，点「暂存并预览」生成草稿并刷新右侧预览；点「保存字幕」才写入任务。
-          工作台预览始终显示已保存字幕，点「完成编辑」退出校对。
-        </div>
+            <span className={'draft-badge' + (hasDraft ? ' staged' : '')}>
+              {hasDraft ? '草稿已暂存' : '读取已保存字幕'}
+            </span>
+          </p>
+        </header>
         <div className="dialog-body">
           <section className="caption-editor-pane">
             <div className="caption-pane-head">
-              <h3>字幕列表</h3>
-              <span>时间单位：秒 · 步进 0.1</span>
+              <div className="caption-pane-title">
+                <h3>字幕列表</h3>
+                <span>秒 · 步进 0.1</span>
+              </div>
+              <div className="caption-pane-actions">
+                <button
+                  className="button small primary"
+                  disabled={busy || Boolean(error)}
+                  title="把当前编辑内容存为草稿并刷新右侧预览，不关闭弹窗"
+                  onClick={onStage}
+                >
+                  暂存并预览
+                </button>
+                <button
+                  className="button small"
+                  disabled={busy || !hasOriginal}
+                  title="用模型原始分段替换编辑区内容，暂存并保存后才生效"
+                  onClick={onRestore}
+                >
+                  还原原始分段
+                </button>
+                <button className="button small" disabled={busy} onClick={() => download('srt')}>
+                  导出 SRT
+                </button>
+                <button className="button small" disabled={busy} onClick={() => download('txt')}>
+                  导出 TXT
+                </button>
+                <button
+                  className="button small"
+                  disabled={busy}
+                  title="导入 SRT / TXT 并覆盖当前编辑内容，不会自动保存"
+                  onClick={() => fileInput.current?.click()}
+                >
+                  导入并覆盖编辑内容
+                </button>
+                <input
+                  ref={fileInput}
+                  className="hidden"
+                  type="file"
+                  accept=".srt,.txt,text/plain,application/x-subrip"
+                  disabled={busy}
+                  onChange={(event) => {
+                    const file = event.target.files?.[0];
+                    event.target.value = '';
+                    if (file) void importFile(file);
+                  }}
+                />
+              </div>
+            </div>
+            {fileNotice && (
+              <span
+                className={'caption-file-feedback' + (fileNotice.error ? ' error-text' : '')}
+                role={fileNotice.error ? 'alert' : 'status'}
+              >
+                {fileNotice.text}
+              </span>
+            )}
+            <div className="caption-pane-info">
+              编辑文字与时间轴后点「暂存并预览」生成草稿、刷新右侧预览；点「保存字幕」才写入任务，工作台预览始终读取已保存字幕。
             </div>
             {(error || serverError) && (
               <div className="inline-error pane-error" role="alert">

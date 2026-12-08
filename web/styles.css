@@ -916,23 +916,30 @@ progress::-moz-progress-bar {
   padding: 9px 20px;
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-start;
   border-bottom: 1px solid var(--border);
-  gap: 16px;
+  gap: 12px;
   flex-shrink: 0;
 }
 .dialog-header h2 {
   margin: 0;
   font-size: 15px;
   font-weight: 600;
+  flex-shrink: 0;
 }
 .dialog-header p {
   font-size: 11px;
   color: var(--muted);
-  margin: 6px 0 0;
+  margin: 0;
   display: flex;
   align-items: center;
   gap: 10px;
+  min-width: 0;
+}
+.dialog-header-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .draft-badge {
   font-size: 10px;
@@ -940,10 +947,31 @@ progress::-moz-progress-bar {
   border-radius: 10px;
   background: #eef2f7;
   color: #52657e;
+  flex-shrink: 0;
 }
 .draft-badge.staged {
   background: #fdf2d8;
   color: #865b13;
+}
+/* 将自定义 ±2 秒图标排到 Remotion 控件栏的播放/暂停按钮右侧。 */
+.acv-player div:has(> .acv-seek-controls) > div:first-child {
+  display: contents !important;
+}
+.acv-player div:has(> .acv-seek-controls) > div:first-child > * {
+  order: 2;
+}
+.acv-player div:has(> .acv-seek-controls) > div:first-child > button:first-child {
+  order: 0;
+}
+.acv-player .acv-seek-controls {
+  order: 1;
+  margin-left: 12px;
+}
+.acv-player div:has(> .acv-seek-controls) > div:nth-child(2) {
+  order: 3;
+}
+.acv-player div:has(> .acv-seek-controls) > div:last-child {
+  order: 4;
 }
 .caption-file-feedback {
   display: block;
@@ -1212,7 +1240,7 @@ progress::-moz-progress-bar {
 @media (max-width: 1000px) {
   .dialog-body {
     grid-template-columns: 1fr;
-    grid-template-rows: minmax(300px, 1fr) minmax(360px, 1.15fr);
+    grid-template-rows: minmax(260px, 1fr) minmax(440px, 1.4fr);
     overflow: auto;
   }
   .caption-editor-pane {

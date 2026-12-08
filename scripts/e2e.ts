@@ -225,10 +225,14 @@ try {
     () => page.evaluate(() => Boolean(document.querySelector('.caption-dialog'))),
     '队列校对',
   );
-  // 校对弹窗全屏左右分栏、右侧预览与 0.1 步长、行操作
+  // 校对弹窗全屏左右分栏、操作集中在左栏表格顶部、右侧预览与 0.1 步长、行操作
   const layout = await page.evaluate(() => ({
     split: Boolean(document.querySelector('.caption-dialog .dialog-body .caption-preview-pane')),
     stages: document.querySelectorAll('.caption-dialog [data-preview-stage]').length,
+    leftTools: Boolean(
+      document.querySelector('.caption-editor-pane .caption-pane-head button.primary'),
+    ),
+    noTopToolbar: !document.querySelector('.caption-toolbar'),
     step: document.querySelector<HTMLInputElement>('input[aria-label="第1行结束时间"]')!.step,
     rowActions: Array.from(document.querySelectorAll('.caption-row-actions .text-button')).map(
       (b) => b.textContent,
@@ -236,11 +240,31 @@ try {
     copy: Array.from(document.querySelectorAll('button')).some(
       (b) => b.textContent === '复制当前时间',
     ),
+    seek: ['后退 2 秒', '前进 2 秒'].every((label) =>
+      Boolean(
+        document.querySelector(`.caption-dialog [data-preview-stage] [aria-label="${label}"] svg`),
+      ),
+    ),
+    seekAfterPlay: (() => {
+      const stage = '.caption-dialog [data-preview-stage] ';
+      const play = document.querySelector(stage + '[aria-label="Play video"]');
+      const back = document.querySelector(stage + '[aria-label="后退 2 秒"]');
+      const mute = document.querySelector(stage + '[aria-label="Mute sound"]');
+      return Boolean(
+        play &&
+        back &&
+        mute &&
+        play.getBoundingClientRect().left < back.getBoundingClientRect().left &&
+        back.getBoundingClientRect().left < mute.getBoundingClientRect().left,
+      );
+    })(),
   }));
   assert(layout.split && layout.stages === 1, '弹窗内有独立视频预览区');
+  assert(layout.leftTools && layout.noTopToolbar, '时间轴操作集中在左栏表格顶部');
   assert.equal(layout.step, '0.1');
   assert(layout.rowActions.includes('上增加一行') && layout.rowActions.includes('下增加一行'));
   assert(layout.copy, '支持复制当前时间');
+  assert(layout.seek && layout.seekAfterPlay, '退/进 2 秒图标位于播放键右侧');
   await until(
     () =>
       page.evaluate(
@@ -255,6 +279,88 @@ try {
   await until(
     () => page.evaluate(() => Boolean(document.querySelector('.caption-preview-feedback'))),
     '复制当前时间反馈',
+  );
+  await page.evaluate(() => {
+    document.querySelector<HTMLButtonElement>('.caption-dialog [aria-label="前进 2 秒"]')!.click();
+  });
+  await until(
+    () =>
+      page.evaluate(
+        () =>
+          document.querySelector('.caption-preview-time')?.getAttribute('data-preview-time') ===
+          '2.0',
+      ),
+    '进 2 秒定位',
+  );
+  await page.evaluate(() => {
+    document.querySelector<HTMLButtonElement>('.caption-dialog [aria-label="后退 2 秒"]')!.click();
+  });
+  await until(
+    () =>
+      page.evaluate(
+        () =>
+          document.querySelector('.caption-preview-time')?.getAttribute('data-preview-time') ===
+          '0.0',
+      ),
+    '退 2 秒定位',
+  );
+  // 播放器快捷键：左右方向键 ±2 秒、空格播放/暂停，输入框内按键不误触
+  const press = async (key: string, selector?: string) =>
+    page.evaluate(
+      (key, selector) => {
+        const target = selector
+          ? document.querySelector<HTMLElement>(selector)!
+          : document.querySelector<HTMLElement>('.caption-dialog [data-preview-stage]')!;
+        target.focus();
+        target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+      },
+      key,
+      selector ?? null,
+    );
+  await press('ArrowRight');
+  await until(
+    () =>
+      page.evaluate(
+        () =>
+          document.querySelector('.caption-preview-time')?.getAttribute('data-preview-time') ===
+          '2.0',
+      ),
+    '右方向键前进 2 秒',
+  );
+  await press('ArrowLeft');
+  await until(
+    () =>
+      page.evaluate(
+        () =>
+          document.querySelector('.caption-preview-time')?.getAttribute('data-preview-time') ===
+          '0.0',
+      ),
+    '左方向键后退 2 秒',
+  );
+  await press('ArrowRight', 'textarea.caption-edit');
+  assert(
+    await page.evaluate(
+      () =>
+        document.querySelector('.caption-preview-time')?.getAttribute('data-preview-time') ===
+        '0.0',
+    ),
+    '字幕输入框内方向键不误触',
+  );
+  await press(' ');
+  await until(
+    () =>
+      page.evaluate(() =>
+        Boolean(document.querySelector('.caption-dialog [aria-label="Pause video"]')),
+      ),
+    '空格播放',
+  );
+  await press(' ');
+  await until(
+    () =>
+      page.evaluate(() =>
+        Boolean(document.querySelector('.caption-dialog [aria-label="Play video"]')),
+      ),
+    '空格暂停',
   );
   await click('完成编辑');
   await until(

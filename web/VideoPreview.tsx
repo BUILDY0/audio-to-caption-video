@@ -1,8 +1,48 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type Ref } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type Ref,
+} from 'react';
 import { Player, type PlayerRef } from '@remotion/player';
 import { Video } from '../src/Video';
 import type { VideoProps } from '../src/schema';
 import { fitPreview } from './preview-layout';
+
+// 图标按钮与左右方向键共用的跳转步长（秒）。
+const SEEK_STEP_SECONDS = 2;
+// 与 Remotion 自带控件按钮保持一致的外观，renderCustomControls 会挂在播放/音量/全屏同一行。
+const seekButtonStyle: CSSProperties = {
+  appearance: 'none',
+  backgroundColor: 'transparent',
+  border: 'none',
+  cursor: 'pointer',
+  padding: '6px 0',
+  height: 37,
+  display: 'inline-flex',
+  alignItems: 'center',
+};
+const SeekIcon = ({ back }: { back: boolean }) => (
+  <svg width={22} height={22} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <g
+      transform={back ? undefined : 'translate(24 0) scale(-1 1)'}
+      stroke="white"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M2 4v6h6" />
+      <path d="M4.5 15a9 9 0 1 0 2.2-9.4L2 10" />
+    </g>
+    <text x="12" y="16.5" textAnchor="middle" fontSize="10" fontWeight="700" fill="white">
+      {SEEK_STEP_SECONDS}
+    </text>
+  </svg>
+);
+
 export const VideoPreview = ({
   inputProps,
   playerRef,
@@ -13,7 +53,17 @@ export const VideoPreview = ({
   stageStyle?: CSSProperties;
 }) => {
   const stage = useRef<HTMLDivElement>(null);
+  const player = useRef<PlayerRef | null>(null);
+  const hovered = useRef(false);
   const [size, setSize] = useState({ width: 0, height: 0 });
+  const attachPlayer = useCallback(
+    (instance: PlayerRef | null) => {
+      player.current = instance;
+      if (typeof playerRef === 'function') playerRef(instance);
+      else if (playerRef) (playerRef as { current: PlayerRef | null }).current = instance;
+    },
+    [playerRef],
+  );
   useLayoutEffect(() => {
     const element = stage.current!;
     const update = () => setSize({ width: element.clientWidth, height: element.clientHeight });
@@ -23,19 +73,111 @@ export const VideoPreview = ({
     return () => observer.disconnect();
   }, []);
   const fitted = fitPreview(size.width, size.height, inputProps.width, inputProps.height);
+  const durationInFrames = Math.max(1, Math.ceil((inputProps.durationMs / 1000) * inputProps.fps));
+  const seekBy = (deltaSeconds: number) => {
+    if (!player.current) return;
+    const next = Math.min(
+      durationInFrames - 1,
+      Math.max(0, player.current.getCurrentFrame() + Math.round(deltaSeconds * inputProps.fps)),
+    );
+    player.current.seekTo(next);
+  };
+  // 快捷键只在播放器获得焦点、指针悬停或事件发生在播放器内部时生效。
+  useEffect(() => {
+    const textEntry =
+      'input, textarea, select, [contenteditable="true"], [contenteditable=""], [role="slider"]';
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (
+        event.defaultPrevented ||
+        event.altKey ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.shiftKey
+      )
+        return;
+      const target = event.target;
+      const node = target instanceof Element ? target : null;
+      if (node?.closest(textEntry)) return;
+      // 事件来自另一个播放器时只由那个播放器处理，避免两个预览同时响应。
+      if (node?.closest('[data-preview-stage]') && !stage.current?.contains(node)) return;
+      const contains = (value: EventTarget | null) =>
+        value instanceof Node && Boolean(stage.current?.contains(value));
+      if (!contains(target) && !hovered.current && !contains(document.activeElement)) return;
+      if (event.key === ' ') {
+        // 按钮上的空格交给浏览器原生激活，避免与播放按钮重复触发。
+        if (event.repeat || node?.closest('button, [role="button"]')) return;
+        event.preventDefault();
+        const current = player.current;
+        if (!current) return;
+        if (current.isPlaying()) current.pause();
+        else current.play();
+      } else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+        event.preventDefault();
+        seekBy(event.key === 'ArrowLeft' ? -SEEK_STEP_SECONDS : SEEK_STEP_SECONDS);
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [durationInFrames, inputProps.fps]);
+  const renderCustomControls = () => (
+    <div
+      className="acv-seek-controls"
+      style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 12 }}
+    >
+      <button
+        type="button"
+        style={seekButtonStyle}
+        aria-label={`后退 ${SEEK_STEP_SECONDS} 秒`}
+        title={`后退 ${SEEK_STEP_SECONDS} 秒`}
+        onClick={(event) => {
+          event.stopPropagation();
+          seekBy(-SEEK_STEP_SECONDS);
+        }}
+      >
+        <SeekIcon back />
+      </button>
+      <button
+        type="button"
+        style={seekButtonStyle}
+        aria-label={`前进 ${SEEK_STEP_SECONDS} 秒`}
+        title={`前进 ${SEEK_STEP_SECONDS} 秒`}
+        onClick={(event) => {
+          event.stopPropagation();
+          seekBy(SEEK_STEP_SECONDS);
+        }}
+      >
+        <SeekIcon back={false} />
+      </button>
+    </div>
+  );
   return (
-    <div ref={stage} className="player-wrap" data-preview-stage style={stageStyle}>
+    <div
+      ref={stage}
+      className="player-wrap"
+      data-preview-stage
+      style={stageStyle}
+      tabIndex={0}
+      aria-label={`视频预览：空格播放或暂停，左右方向键后退或前进 ${SEEK_STEP_SECONDS} 秒`}
+      onPointerEnter={() => {
+        hovered.current = true;
+      }}
+      onPointerLeave={() => {
+        hovered.current = false;
+      }}
+    >
       {size.width > 0 && (
         <Player
-          ref={playerRef}
+          ref={attachPlayer}
           key={inputProps.audioSrc}
+          className="acv-player"
           component={Video}
           inputProps={inputProps}
-          durationInFrames={Math.max(1, Math.ceil((inputProps.durationMs / 1000) * inputProps.fps))}
+          durationInFrames={durationInFrames}
           fps={inputProps.fps}
           compositionWidth={inputProps.width}
           compositionHeight={inputProps.height}
           controls
+          renderCustomControls={renderCustomControls}
           style={{ width: fitted.width, height: fitted.height, flexShrink: 0 }}
           errorFallback={({ error }) => (
             <div className="player-error">预览加载失败：{error.message}</div>
@@ -48,9 +190,19 @@ export const VideoPreview = ({
 
 /** 校对弹窗右侧预览：显示播放位置，并可复制为时间轴可直接使用的秒数。 */
 export const CaptionPreview = ({ inputProps }: { inputProps: VideoProps }) => {
+  const stageArea = useRef<HTMLDivElement>(null);
+  const [area, setArea] = useState({ width: 0, height: 0 });
   const [player, setPlayer] = useState<PlayerRef | null>(null);
   const [frame, setFrame] = useState(0);
   const [feedback, setFeedback] = useState('');
+  useLayoutEffect(() => {
+    const element = stageArea.current!;
+    const update = () => setArea({ width: element.clientWidth, height: element.clientHeight });
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
   useEffect(() => {
     if (!player) return;
     const sync = ({ detail }: { detail: { frame: number } }) => setFrame(detail.frame);
@@ -88,13 +240,17 @@ export const CaptionPreview = ({ inputProps }: { inputProps: VideoProps }) => {
         : `复制失败，当前时间为 ${seconds} 秒，可手动填入。`,
     );
   };
+  // 按右栏可用空间等比放大视频盒子，横屏 / 竖屏都能占满预览高度。
+  const fitted = fitPreview(area.width, area.height, inputProps.width, inputProps.height, 0);
   return (
     <div className="caption-preview">
-      <VideoPreview
-        inputProps={inputProps}
-        playerRef={setPlayer}
-        stageStyle={{ aspectRatio: inputProps.width / inputProps.height }}
-      />
+      <div className="caption-preview-stage" ref={stageArea}>
+        <VideoPreview
+          inputProps={inputProps}
+          playerRef={setPlayer}
+          stageStyle={area.width > 0 ? { width: fitted.width, height: fitted.height } : undefined}
+        />
+      </div>
       <div className="caption-preview-tools">
         <span className="caption-preview-time" data-preview-time={seconds}>
           当前时间 <b>{seconds} 秒</b>
