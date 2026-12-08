@@ -12,6 +12,8 @@ import {
 } from '../src/schema';
 import { toSrt, validateTimeline } from '../src/caption-utils';
 import { preserveAsrCaptions } from '../src/asr-captions';
+import { isTranslationLanguage, type TranslationBackend } from '../src/translation-languages';
+import { applyTranslations, getTranslator } from './translate';
 import { getAsset, safeOutputName } from './assets';
 import { isKnownImageUrl } from './presets';
 import { normalizeAudio, trimForAsr } from './audio';
@@ -31,6 +33,12 @@ export type JobStatus =
   | 'done'
   | 'error'
   | 'cancelled';
+export type JobTranslation = {
+  language: string;
+  url: string;
+  backend?: TranslationBackend;
+  createdAt: string;
+};
 export type Job = {
   id: string;
   assetId: string;
@@ -51,6 +59,7 @@ export type Job = {
   error?: string;
   output?: string;
   srt?: string;
+  translations?: JobTranslation[];
   createdAt: string;
   stem: string;
   outputStale?: boolean;
@@ -97,6 +106,7 @@ export class BatchQueue extends EventEmitter {
   private active = new Set<string>();
   private controllers = new Map<string, AbortController>();
   private writes = Promise.resolve();
+  private translating = new Set<string>();
   private persistTimer?: ReturnType<typeof setTimeout>;
   async load() {
     try {
@@ -181,6 +191,43 @@ export class BatchQueue extends EventEmitter {
     });
     this.pump();
     return job;
+  }
+
+  /** Saves a translated SRT only: job.props.lines and the rendered video stay untouched. */
+  async translate(id: string, language: string, backend: TranslationBackend = 'deepl') {
+    if (!isTranslationLanguage(language)) throw new Error('不支持的目标语言：' + language);
+    const translator = getTranslator(backend);
+    const job = this.get(id);
+    if (!job.props?.lines.length) throw new Error('任务还没有字幕，转录完成后才能翻译');
+    const guard = id + ':' + backend + ':' + language;
+    if (this.translating.has(guard)) throw new Error('该后端的译文正在生成，请稍候');
+    this.translating.add(guard);
+    try {
+      const lines = job.props.lines;
+      const translated = applyTranslations(
+        lines,
+        await translator.translate(
+          lines.map((line) => line.text),
+          language,
+        ),
+        job.props.durationMs,
+      );
+      const file = `${job.stem}.${language}.${backend}.srt`;
+      await this.services.writeFile(path.join(OUT, file), toSrt(translated), 'utf8');
+      const url = '/outputs/' + encodeURIComponent(file);
+      const entry: JobTranslation = { language, url, backend, createdAt: new Date().toISOString() };
+      this.update(job, {
+        translations: [
+          ...(job.translations ?? []).filter(
+            (item) => !(item.language === language && (item.backend ?? 'deepl') === backend),
+          ),
+          entry,
+        ],
+      });
+      return { language, url, backend };
+    } finally {
+      this.translating.delete(guard);
+    }
   }
 
   originalSegments(id: string) {

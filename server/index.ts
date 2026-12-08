@@ -9,6 +9,7 @@ import { ROOT, UPLOADS, PRESETS, OUT, initPaths } from './paths';
 import { loadAssets, saveUpload } from './assets';
 import { loadPresetAssets, queuePresetSave } from './presets';
 import { batchQueue } from './batch';
+import { probeTranslators } from './translate';
 import { studioManager } from './studio';
 import { modelManager } from './models/manager';
 import { gpuAdapter } from './asr/router';
@@ -32,6 +33,12 @@ const presetAssetSchema = z.object({
   replace: z.array(z.string().max(500)).max(1000).default([]),
 });
 export async function buildApp() {
+  // Node 22 loads local credentials without a dependency; existing env vars take precedence.
+  for (const name of ['.env.local', '.env']) {
+    try {
+      process.loadEnvFile(path.join(ROOT, name));
+    } catch {}
+  }
   await initPaths();
   await loadAssets();
   await loadPresetAssets();
@@ -144,6 +151,16 @@ export async function buildApp() {
       })
       .parse(req.body);
     return batchQueue.edit((req.params as { id: string }).id, input);
+  });
+  app.get('/api/translate/backends', async () => ({ backends: await probeTranslators() }));
+  app.post('/api/jobs/:id/translate', async (req) => {
+    const { targetLanguage, backend } = z
+      .object({
+        targetLanguage: z.string().max(20),
+        backend: z.enum(['deepl', 'local-llm']).default('deepl'),
+      })
+      .parse(req.body);
+    return batchQueue.translate((req.params as { id: string }).id, targetLanguage, backend);
   });
   app.post('/api/jobs/:id/review', async (req) => {
     const { review } = z.object({ review: z.boolean() }).parse(req.body);

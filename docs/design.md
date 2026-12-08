@@ -39,6 +39,8 @@ pending → normalizing → transcribing → awaiting-review → render-pending 
 
 任务行「删除」在 GUI 二次确认后调用 `/api/jobs/:id/delete`；`BatchQueue.remove()` 先 abort 进行中的计算，再从 `jobs` 移除并 `emitChange()` 落盘，`running` / `active` / `controllers` 交由 `pump()` 的 `finally` 清理。孤立 `execute` 只会 `update` 游离对象，不会再写回队列；产生的成片/SRT/上传音频由 `scripts/cleanup.mjs` 按剩余任务引用回收，不即时删盘。
 
+任务行「翻译」调用 `/api/jobs/:id/translate`（body 带 `targetLanguage` 与 `backend`）；`server/translate.ts` 用 `Translator` 接口注册两个独立 provider：`server/translate-deepl.ts`（免费计划端点 `api-free.deepl.com`）与 `server/translate-local-llm.ts`（OpenAI 兼容本机端点，分批带前文与术语表、严格校验 1:1 JSON 数组（模型漏条目时自动二分拆批重译，仍不一致才报错取消另存）；对 Qwen3 默认在 user 消息加 `/no_think` 关闭思考模式（OpenAI 兼容端点会忽略 `think` 参数），可用 `ACV_LOCAL_LLM_NO_THINK=0` 关闭）。`GET /api/translate/backends` 独立探测两者可用性，GUI「设置 → 翻译」选择后端并存入 `localStorage`，不进入 `FormSettings`；任务行「翻译」打开 `web/TranslateDialog.tsx` 居中小弹窗（复用 `.modal-overlay` / `.dialog-footer`，支持 Escape 关闭、焦点循环、body 滚动锁定），弹窗内可一并选目标语言与后端、查看各后端探测状态，提交后才调用翻译接口。`BatchQueue.translate()` 从注册表取 provider，读取 `job.props.lines`，`applyTranslations()` 保持段数与时间轴 1:1、只替换 `text`，再用 `toSrt()` 另存 `out/<stem>.<语言>.<后端>.srt`，引用（含 `backend`）写入 `job.translations` 并随 `emitChange()` 落盘；同一语言不同后端互不覆盖。凭据由服务启动时 `process.loadEnvFile` 从 `.env.local` / `.env` 加载。翻译不修改 `props.lines`、不进入 `pump()` 队列、不触发渲染；同一任务/后端/语言用内存集合防重复点击。`scripts/cleanup.mjs` 把 `job.translations[].url` 与 `job.output` / `job.srt` 一起计入保护集合。译文 SRT 段数与原字幕一致，可经校对弹窗「导入 SRT」人工复核。
+
 校对弹窗每次打开从 `job.props.lines`（已保存字幕）初始化编辑区；「暂存并预览」才生成前端草稿并只用于弹窗内预览，「保存字幕」通过 `/edit` 把草稿写回 `job.props.lines`（还原原始分段最终也写入该字段），「完成编辑」在草稿未保存时要求确认。工作台预览与 Remotion 工作台始终读取已保存字幕。
 
 ## 本地边界与迁移

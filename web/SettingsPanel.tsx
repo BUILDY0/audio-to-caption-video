@@ -1,6 +1,11 @@
 import { useState, type RefObject } from 'react';
 import type { FormSettings } from '../src/schema';
 import {
+  translationBackends,
+  type TranslationBackend,
+  type TranslationBackendStatus,
+} from '../src/translation-languages';
+import {
   backendModel,
   bytes,
   localUrl,
@@ -15,6 +20,9 @@ type Props = {
   setTab: (tab: SettingsTab) => void;
   models: Model[];
   backend?: Backend;
+  translationBackend: TranslationBackend;
+  onTranslationBackend: (backend: TranslationBackend) => void;
+  translationBackends: TranslationBackendStatus[];
   busy: boolean;
   onModel: (action: 'download' | 'cancel', id: string) => void;
   onRefresh: () => void;
@@ -29,6 +37,9 @@ export function SettingsPanel({
   setTab,
   models,
   backend,
+  translationBackend,
+  onTranslationBackend,
+  translationBackends: backendStatus,
   busy,
   onModel,
   onRefresh,
@@ -53,6 +64,7 @@ export function SettingsPanel({
           [
             ['video', '画面'],
             ['asr', '转录'],
+            ['translation', '翻译'],
             ['render', '渲染'],
           ] as const
         ).map(([key, label]) => (
@@ -491,6 +503,54 @@ export function SettingsPanel({
                 刷新环境检测
               </button>
             </details>
+          </>
+        )}
+        {tab === 'translation' && (
+          <>
+            <section className="settings-group">
+              <h3 className="settings-group-title">翻译后端</h3>
+              <label className="field">
+                后端
+                <select
+                  aria-label="翻译后端"
+                  value={translationBackend}
+                  onChange={(e) => onTranslationBackend(e.target.value as TranslationBackend)}
+                >
+                  {translationBackends.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <p className="help">
+                任务行「翻译」使用这里选择的后端；两种后端独立可用，可分别生成同一语言的译文并各自下载。选择保存在本机浏览器。
+              </p>
+              {translationBackends.map((item) => {
+                const status = backendStatus.find((entry) => entry.id === item.id);
+                return (
+                  <p className="help break-word" key={item.id}>
+                    <b>{item.label}</b>：
+                    {status ? (status.available ? '可用' : '不可用') : '检测中…'}
+                    {status?.reason ? ' · ' + status.reason : ''}
+                    <br />
+                    {item.hint}
+                  </p>
+                );
+              })}
+              <details className="advanced">
+                <summary>本地 LLM 配置</summary>
+                <p className="help break-word">
+                  默认端点 http://127.0.0.1:11434/v1/chat/completions（Ollama 兼容），默认模型
+                  qwen3:4b-instruct-2507-q4_K_M。可用 ACV_LOCAL_LLM_URL / ACV_LOCAL_LLM_MODEL /
+                  ACV_LOCAL_LLM_API_KEY
+                  覆盖；ACV_TRANSLATE_GLOSSARY 提供术语对照文本。写入 .env.local 后需重启服务。
+                </p>
+                <button className="button small" onClick={onRefresh}>
+                  刷新后端检测
+                </button>
+              </details>
+            </section>
           </>
         )}
         {tab === 'render' && (

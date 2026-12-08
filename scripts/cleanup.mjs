@@ -162,7 +162,11 @@ if (!all && targets.some((target) => target === 'uploads' || target === 'outputs
       const name = mediaName(url);
       if (/^[\w.-]+$/.test(name)) protectedUploads.add(name);
     }
-    for (const url of [job.output, job.srt]) {
+    for (const url of [
+      job.output,
+      job.srt,
+      ...(Array.isArray(job.translations) ? job.translations.map((entry) => entry?.url) : []),
+    ]) {
       if (typeof url !== 'string') continue;
       try {
         const name = decodeURIComponent(url.split('/').pop() ?? '');

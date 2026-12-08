@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { VideoPreview } from './VideoPreview';
 import { SettingsPanel } from './SettingsPanel';
 import { CaptionEditor } from './CaptionEditor';
+import { TranslateDialog } from './TranslateDialog';
 import {
   defaultForm,
   demoProps,
@@ -11,6 +12,13 @@ import {
   type FormSettings,
   type Caption,
 } from '../src/schema';
+import {
+  isTranslationBackend,
+  translationBackends,
+  translationLanguageLabel,
+  type TranslationBackend,
+  type TranslationBackendStatus,
+} from '../src/translation-languages';
 import type { Asset } from '../server/assets';
 import type { Job } from '../server/batch';
 import { api, uploadFiles } from './api';
@@ -58,6 +66,17 @@ export function App() {
   const [notice, setNotice] = useState<Notice | null>(null),
     [studioBusy, setStudioBusy] = useState(false),
     [studioUrl, setStudioUrl] = useState('');
+  const [translateJobId, setTranslateJobId] = useState<string | null>(null),
+    [translateLang, setTranslateLang] = useState('zh');
+  const [translateBackend, setTranslateBackend] = useState<TranslationBackend>(() => {
+    try {
+      const saved = localStorage.getItem('acv-translate-backend');
+      return saved && isTranslationBackend(saved) ? saved : 'deepl';
+    } catch {
+      return 'deepl';
+    }
+  });
+  const [translateBackends, setTranslateBackends] = useState<TranslationBackendStatus[]>([]);
   // captionForm 是弹窗编辑区的数据（打开时从已保存字幕复制）；captionDraft 只在「暂存并预览」后产生。
   const [captionForm, setCaptionForm] = useState<Caption[] | null>(null),
     [captionDraft, setCaptionDraft] = useState<CaptionDraft | null>(null),
@@ -75,7 +94,8 @@ export function App() {
   const lastValid = useRef<FormSettings>(defaultForm);
   const form = editor?.settings ?? batchSettings;
   const selected = jobs.find((job) => job.id === selectedId),
-    editing = jobs.find((job) => job.id === editor?.jobId);
+    editing = jobs.find((job) => job.id === editor?.jobId),
+    translateTarget = jobs.find((job) => job.id === translateJobId);
   const parsedForm = formSchema.safeParse(form);
   const formError = parsedForm.success
     ? ''
@@ -125,9 +145,24 @@ export function App() {
       inform(String(error), true);
     }
   };
+  const refreshTranslateBackends = async () => {
+    try {
+      const result = await api<{ backends: TranslationBackendStatus[] }>('/api/translate/backends');
+      setTranslateBackends(result.backends);
+    } catch (error) {
+      inform(error instanceof Error ? error.message : String(error), true);
+    }
+  };
+  const selectTranslationBackend = (value: TranslationBackend) => {
+    setTranslateBackend(value);
+    try {
+      localStorage.setItem('acv-translate-backend', value);
+    } catch {}
+  };
   useEffect(() => {
     void refreshModels();
     void refreshBackend();
+    void refreshTranslateBackends();
     const source = new EventSource('/api/batch/status');
     source.onmessage = (event) => {
       try {
@@ -318,6 +353,26 @@ export function App() {
             ? '草稿已保存为任务字幕，工作台预览与后续渲染都会使用这份字幕。'
             : '修改已保存；点击渲染生成新成片。',
       );
+    } catch (error) {
+      inform(error instanceof Error ? error.message : String(error), true);
+    } finally {
+      setBusy(null);
+    }
+  }
+  async function translateJob(job: Job) {
+    if (lock) return;
+    setBusy('translate');
+    setNotice(null);
+    try {
+      const result = await api<{ language: string; url: string; backend: TranslationBackend }>(
+        '/api/jobs/' + job.id + '/translate',
+        { targetLanguage: translateLang, backend: translateBackend },
+      );
+      const label = translationBackends.find((item) => item.id === result.backend)?.short ?? result.backend;
+      inform(
+        `已用 ${label} 生成${translationLanguageLabel(result.language)}字幕，可在任务行下载；原字幕与成片不变。`,
+      );
+      setTranslateJobId(null);
     } catch (error) {
       inform(error instanceof Error ? error.message : String(error), true);
     } finally {
@@ -662,9 +717,15 @@ export function App() {
               setTab={setTab}
               models={models}
               backend={backend}
+              translationBackend={translateBackend}
+              onTranslationBackend={selectTranslationBackend}
+              translationBackends={translateBackends}
               busy={lock || taskRunning}
               onModel={(kind, id) => void modelAction(kind, id)}
-              onRefresh={() => void refreshBackend()}
+              onRefresh={() => {
+                void refreshBackend();
+                void refreshTranslateBackends();
+              }}
               titleInput={titleInput}
               backgroundInput={backgroundInput}
             />
@@ -987,11 +1048,39 @@ export function App() {
                           {job.outputStale ? '旧版 MP4' : 'MP4'}
                         </a>
                       )}
+                      {job.props?.lines.length ? (
+                        <button
+                          className="text-button"
+                          disabled={lock}
+                          aria-label={'翻译字幕 ' + job.name}
+                          onClick={() => setTranslateJobId(job.id)}
+                        >
+                          翻译
+                        </button>
+                      ) : null}
                       {job.srt && (
                         <a className="text-button" href={job.srt} download>
                           SRT
                         </a>
                       )}
+                      {job.translations?.map((item) => {
+                        const short =
+                          translationBackends.find((b) => b.id === item.backend)?.short ?? '';
+                        return (
+                          <a
+                            key={(item.backend ?? 'deepl') + ':' + item.language}
+                            className="text-button"
+                            href={item.url}
+                            download
+                            title={
+                              '下载' + translationLanguageLabel(item.language) + '字幕' +
+                              (short ? '（' + short + '）' : '')
+                            }
+                          >
+                            {translationLanguageLabel(item.language)} SRT{short ? ' · ' + short : ''}
+                          </a>
+                        );
+                      })}
                       <button
                         disabled={lock}
                         className="text-button danger"
@@ -1046,7 +1135,7 @@ export function App() {
           className={
             'notification' +
             (notice.error ? ' error' : '') +
-            (captionDialogOpen ? ' with-dialog' : '')
+            (captionDialogOpen || translateTarget ? ' with-dialog' : '')
           }
           role={notice.error ? 'alert' : 'status'}
         >
@@ -1075,6 +1164,21 @@ export function App() {
           onRender={() => void saveTask(true, false, activeDraft?.lines)}
           onRestore={() => void restoreOriginal()}
           hasOriginal={Boolean(editing.sourceCaptions)}
+        />
+      )}
+      {translateTarget && (
+        <TranslateDialog
+          name={translateTarget.name}
+          segments={translateTarget.props?.lines.length ?? 0}
+          language={translateLang}
+          onLanguage={setTranslateLang}
+          backend={translateBackend}
+          onBackend={selectTranslationBackend}
+          backends={translateBackends}
+          busy={lock}
+          error={notice?.error ? notice.text : ''}
+          onSubmit={() => void translateJob(translateTarget)}
+          onClose={() => setTranslateJobId(null)}
         />
       )}
     </div>
