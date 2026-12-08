@@ -1,4 +1,4 @@
-import { defaultForm } from '../src/schema';
+import { defaultForm, videoPropsSchema } from '../src/schema';
 import { validateTimeline } from '../src/caption-utils';
 import type { Job } from '../server/batch';
 import {
@@ -13,6 +13,9 @@ import {
   presetImageUrls,
   formatDuration,
   totalDurationMs,
+  efficiencyRatio,
+  formatEfficiencyRatio,
+  durationTooltip,
   videoFileName,
   videoDisplayName,
   type Model,
@@ -191,6 +194,35 @@ describe('任务详情展示辅助函数', () => {
         finishedAt: '2026-01-01T00:01:23.000Z',
       }),
     ).toBeUndefined();
+  });
+  it('效率比值为音频时长除以机器耗时，缺数据或零耗时不计算', () => {
+    expect(efficiencyRatio(127_054.5, 5_593)).toBeCloseTo(22.7168, 3);
+    expect(efficiencyRatio(100_000, 200_000)).toBe(0.5);
+    expect(efficiencyRatio(undefined, 5_593)).toBeUndefined();
+    expect(efficiencyRatio(127_054.5, undefined)).toBeUndefined();
+    expect(efficiencyRatio(127_054.5, 0)).toBeUndefined();
+    expect(efficiencyRatio(0, 5_593)).toBeUndefined();
+    expect(efficiencyRatio(NaN, 5_593)).toBeUndefined();
+    expect(formatEfficiencyRatio(efficiencyRatio(127_054.5, 5_593))).toBe('22.7× 实时');
+    expect(formatEfficiencyRatio(0.5)).toBe('0.50× 实时');
+    expect(formatEfficiencyRatio(150)).toBe('150× 实时');
+    expect(formatEfficiencyRatio(undefined)).toBe('—');
+  });
+  it('耗时的 hover 说明给出音频时长、当前耗时、实时倍率与 RTF', () => {
+    const props = videoPropsSchema.parse({ audioSrc: 'a.wav', durationMs: 127_054.5, lines: [] });
+    const done = { ...job('done'), props };
+    expect(durationTooltip(done, 5_593, '转录耗时')).toBe(
+      '音频时长 2 分 7 秒 ÷ 转录耗时 5.6 秒 = 22.7× 实时（RTF 0.044）',
+    );
+    expect(durationTooltip(done, 200_000, '总耗时')).toBe(
+      '音频时长 2 分 7 秒 ÷ 总耗时 3 分 20 秒 = 0.64× 实时（RTF 1.574）',
+    );
+    expect(durationTooltip(done, undefined, '渲染耗时')).toBe(
+      '音频时长 2 分 7 秒 ÷ 渲染耗时 —，时长或耗时未记录，暂无效率比值',
+    );
+    expect(durationTooltip(job('pending'), 5_593, '转录耗时')).toBe(
+      '音频时长 — ÷ 转录耗时 5.6 秒，时长或耗时未记录，暂无效率比值',
+    );
   });
   it('视频文件名取自实际产物，未渲染时显示预定名', () => {
     expect(

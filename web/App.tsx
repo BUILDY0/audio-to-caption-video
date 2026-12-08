@@ -27,6 +27,7 @@ import {
   bytes,
   formatDuration,
   totalDurationMs,
+  durationTooltip,
   presetImageUrls,
   videoFileName,
   videoDisplayName,
@@ -873,16 +874,24 @@ export function App() {
                         </span>
                       </div>
                       <div className="job-meta">
+                        <span title="音频时长（归一化后的音频）；效率比值 = 音频时长 / 机器耗时，RTF = 机器耗时 / 音频时长">
+                          时长 <b>{formatDuration(job.props?.durationMs)}</b>
+                        </span>
                         <span title={job.modelUsed ? '实际使用的模型' : '提交时选择的模型'}>
                           模型 <b>{job.modelUsed ?? job.settings.modelId}</b>
                         </span>
-                        <span>
+                        <span title={durationTooltip(job, job.transcriptionMs, '转录耗时')}>
                           转录 <b>{formatDuration(job.transcriptionMs)}</b>
                         </span>
-                        <span>
+                        <span title={durationTooltip(job, job.renderMs, '渲染耗时')}>
                           渲染 <b>{formatDuration(job.renderMs)}</b>
                         </span>
-                        <span title="转录 + 渲染的机器处理时间，不含排队和人工校对">
+                        <span
+                          title={
+                            '转录 + 渲染的机器处理时间，不含排队和人工校对 · ' +
+                            durationTooltip(job, totalDurationMs(job), '总耗时')
+                          }
+                        >
                           总耗时 <b>{formatDuration(totalDurationMs(job))}</b>
                         </span>
                       </div>

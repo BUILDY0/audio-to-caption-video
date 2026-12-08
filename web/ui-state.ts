@@ -52,6 +52,34 @@ export function totalDurationMs(job: Job) {
   if (job.transcriptionMs === undefined || job.renderMs === undefined) return undefined;
   return job.transcriptionMs + job.renderMs;
 }
+/** 音频时长 / 机器耗时的实时倍率：1× 表示与音频等长，越大越快。 */
+export function efficiencyRatio(audioMs?: number, costMs?: number) {
+  if (
+    audioMs === undefined ||
+    costMs === undefined ||
+    !Number.isFinite(audioMs) ||
+    !Number.isFinite(costMs) ||
+    audioMs <= 0 ||
+    costMs <= 0
+  )
+    return undefined;
+  return audioMs / costMs;
+}
+export function formatEfficiencyRatio(ratio?: number) {
+  if (ratio === undefined || !Number.isFinite(ratio) || ratio <= 0) return '—';
+  if (ratio >= 100) return Math.round(ratio) + '× 实时';
+  if (ratio >= 10) return ratio.toFixed(1) + '× 实时';
+  return ratio.toFixed(2) + '× 实时';
+}
+/** 任务耗时的 hover 说明：RTF = 机器耗时 / 音频时长，与实时倍率互为倒数。 */
+export function durationTooltip(job: Job, costMs: number | undefined, costLabel: string) {
+  const audioMs = job.props?.durationMs;
+  const base = `音频时长 ${formatDuration(audioMs)} ÷ ${costLabel} ${formatDuration(costMs)}`;
+  const ratio = efficiencyRatio(audioMs, costMs);
+  if (ratio === undefined) return base + '，时长或耗时未记录，暂无效率比值';
+  const rtf = 1 / ratio;
+  return `${base} = ${formatEfficiencyRatio(ratio)}（RTF ${rtf < 0.001 ? '< 0.001' : rtf.toFixed(3)}）`;
+}
 export function videoFileName(job: Job) {
   if (!job.output) return job.stem + '.mp4';
   const raw = job.output.split('/').pop() ?? '';
