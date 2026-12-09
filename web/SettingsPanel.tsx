@@ -543,7 +543,7 @@ export function SettingsPanel({
                 </label>
               </div>
               <p className="help">
-                目标语言与后端随批次写入任务设置；勾选左栏「渲染后翻译」或任务行「需翻译」后，译文会作为该任务调度的最后一步生成，受任务并发限制。这里的选择也是任务行「翻译」弹窗与批量翻译的默认值，后端选择另存于本机浏览器。
+                目标语言与后端随批次写入任务设置；选中左栏「渲染后翻译」或任务行「需翻译」后，译文会作为该任务调度的最后一步生成，受任务并发限制。这里的选择也是任务行「翻译」弹窗与批量翻译的默认值，后端选择另存于本机浏览器。
               </p>
               {translationBackends.map((item) => {
                 const status = backendStatus.find((entry) => entry.id === item.id);

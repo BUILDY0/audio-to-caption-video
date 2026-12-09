@@ -113,7 +113,7 @@ export function TranslateDialog({
           <h2 id="translate-dialog-title">{batch ? '批量翻译字幕' : '翻译字幕'}</h2>
           <p className="dialog-header-meta">
             <span className="dialog-header-name" title={name}>
-              {batch ? `已勾选 ${count} 个任务` : `${name} · ${segments} 段`}
+              {batch ? `已选中 ${count} 个任务` : `${name} · ${segments} 段`}
             </span>
           </p>
         </header>
@@ -171,7 +171,7 @@ export function TranslateDialog({
               : '使用本机 LLM，字幕文本不出网；'}
             译文逐段保持原时间轴，另存为新的 SRT 并出现在任务行，原字幕、画面字幕与成片不变。
             {batch
-              ? `逐个翻译勾选的 ${count} 个任务，单个任务失败不影响其余任务；`
+              ? `逐个翻译选中的 ${count} 个任务，单个任务失败不影响其余任务；`
               : ''}
             每个任务只保留最新生成的一份译文字幕，旧译文在退出程序后按引用清理。弹窗选择保存在本机浏览器；「设置 → 翻译」配置的是渲染后翻译与弹窗的默认值。
           </p>

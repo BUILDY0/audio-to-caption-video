@@ -439,7 +439,7 @@ export function App() {
       .filter((job) => job.props?.lines.length)
       .map((job) => job.id);
     if (!ids.length) {
-      inform('勾选的任务还没有字幕，转录完成后才能翻译。', true);
+      inform('选中的任务还没有字幕，转录完成后才能翻译。', true);
       return;
     }
     setBusy('translate-batch');
@@ -472,13 +472,13 @@ export function App() {
     if (lock) return;
     const ids = all ? undefined : batchSelection;
     if (!all && !ids?.length) {
-      inform('请先勾选任务。', true);
+      inform('请先选中任务。', true);
       return;
     }
     if (
       action === 'delete' &&
       !window.confirm(
-        `确定删除${all ? '所有任务' : '勾选的 ' + ids!.length + ' 个任务'}吗？正在处理会中止，已生成的文件保留到下次清理。`,
+        `确定删除${all ? '所有任务' : '选中的 ' + ids!.length + ' 个任务'}吗？正在处理会中止，已生成的文件保留到下次清理。`,
       )
     )
       return;
@@ -670,7 +670,7 @@ export function App() {
       if (captionMerge) addCaptionMerges([captionMerge]);
       setMergeSelection([]);
       inform(
-        `已按勾选顺序合并 ${merge.sources.length} 个视频（${formatDuration(merge.durationMs)}），可在「合并成片」中下载；原视频不变。` +
+        `已按选中顺序合并 ${merge.sources.length} 个视频（${formatDuration(merge.durationMs)}），可在「合并成片」中下载；原视频不变。` +
           (captionMerge ? ' 已按成片实测时长生成对应合并字幕。' : '') +
           (warning ? ' ' + warning : '') +
           (captionError ? ' 合并字幕失败：' + captionError : ''),
@@ -734,7 +734,7 @@ export function App() {
       setCaptionMerges((old) => [merge, ...old.filter((item) => item.id !== merge.id)]);
       setCaptionSelection([]);
       inform(
-        `已按勾选顺序合并 ${merge.sources.length} 份字幕（${merge.lines} 段 / ` +
+        `已按选中顺序合并 ${merge.sources.length} 份字幕（${merge.lines} 段 / ` +
           `${formatDuration(merge.durationMs)}），可在「合并字幕」中下载。` +
           (merge.translation
             ? `已另生成${translationLanguageLabel(merge.translation.language)}译文字幕。`
@@ -916,10 +916,10 @@ export function App() {
     stem: outputStem(job.name),
   }));
   const sceneHint: Record<BatchScene, string> = {
-    schedule: '勾选任务做批量取消、开始与删除；带「所有」的操作不依赖勾选。',
-    translate: '勾选有字幕的任务，按目标语言与后端批量生成译文字幕。',
-    merge: '勾选已生成的视频，按序号顺序无损拼接（不重编码），可同时生成对应合并字幕',
-    captions: '勾选有字幕且有成片的任务，文本按序号追加、时间轴按成片实测时长偏移',
+    schedule: '选中任务做批量取消、开始与删除；带「所有」的操作不依赖选中。',
+    translate: '选中有字幕的任务，按目标语言与后端批量生成译文字幕。',
+    merge: '选中已生成的视频，按序号顺序无损拼接（不重编码），可同时生成对应合并字幕',
+    captions: '选中有字幕且有成片的任务，文本按序号追加、时间轴按成片实测时长偏移',
   };
   const visibleJobs = [...jobs]
     .reverse()
@@ -1375,7 +1375,7 @@ export function App() {
                         disabled={lock || !connected || !batchSelection.length}
                         onClick={() => void batchJobAction('delete', false)}
                       >
-                        删除勾选任务
+                        删除选中任务
                       </button>
                     </>
                   )}
@@ -1395,7 +1395,7 @@ export function App() {
                       <button
                         className="button small"
                         disabled={lock || !connected || mergeJobs.length < 2}
-                        title={mergeJobs.length < 2 ? '至少勾选两个已生成的视频' : '按正则分组批量创建合并任务'}
+                        title={mergeJobs.length < 2 ? '至少选中两个已生成的视频' : '按正则分组批量创建合并任务'}
                         onClick={() => setGroupMergeOpen(true)}
                       >
                         {busy === 'merge-groups' ? '分组合并中…' : '分组合并选中视频'}
@@ -1403,7 +1403,7 @@ export function App() {
                       <button
                         className="button small primary"
                         disabled={lock || !connected || mergeJobs.length < 2}
-                        title={mergeJobs.length < 2 ? '至少勾选两个已生成的视频' : '按当前顺序快速合并'}
+                        title={mergeJobs.length < 2 ? '至少选中两个已生成的视频' : '按当前顺序快速合并'}
                         onClick={() => void mergeSelected()}
                       >
                         {busy === 'merge' ? '合并中…' : `合并 ${mergeJobs.length} 个视频`}
@@ -1414,7 +1414,7 @@ export function App() {
                     <button
                       className="button small primary"
                       disabled={lock || !connected || captionJobs.length < 2}
-                      title={captionJobs.length < 2 ? '至少勾选两个有字幕的任务' : '按当前顺序追加文本并偏移时间轴'}
+                      title={captionJobs.length < 2 ? '至少选中两个有字幕的任务' : '按当前顺序追加文本并偏移时间轴'}
                       onClick={() => void mergeCaptionsSelected()}
                     >
                       {busy === 'caption-merge'
@@ -1487,7 +1487,7 @@ export function App() {
               )}
               {batchScene === 'schedule' && batchSelection.length > 0 && (
                 <div className="batch-selection">
-                  已勾选 {batchSelection.length} 个任务，可用「取消选中任务」「删除勾选任务」批量处理。
+                  已选中 {batchSelection.length} 个任务，可用「取消选中任务」「删除选中任务」批量处理。
                 </div>
               )}
               {batchScene === 'translate' && selectedBatchJobs.length > 0 && (
@@ -1682,7 +1682,7 @@ export function App() {
                             )
                           }
                         >
-                          STR({record.translation.language})
+                          SRT({record.translation.language})
                         </a>
                       )}
                       {video && (
@@ -1762,15 +1762,15 @@ export function App() {
                           title={
                             batchScene === 'merge'
                               ? job.output
-                                ? '勾选用于按顺序合并'
+                                ? '选中用于按顺序合并'
                                 : '该任务还没有成片'
                               : batchScene === 'translate' || batchScene === 'captions'
                                 ? job.props?.lines.length
                                   ? batchScene === 'captions'
-                                    ? '勾选用于按顺序合并字幕'
-                                    : '勾选用于批量翻译'
+                                    ? '选中用于按顺序合并字幕'
+                                    : '选中用于批量翻译'
                                   : '该任务还没有字幕'
-                                : '勾选用于批量任务调度'
+                                : '选中用于批量任务调度'
                           }
                         >
                           <input
@@ -2013,7 +2013,7 @@ export function App() {
                             )
                           }
                         >
-                          STR({job.translation.language})
+                          SRT({job.translation.language})
                         </a>
                       )}
                       <button

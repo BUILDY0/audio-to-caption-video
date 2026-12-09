@@ -73,7 +73,7 @@ export function captionMergeFilename(url: string) {
  * （与 ffmpeg concat demuxer 的偏移一致），使合并字幕能服务对应的合并成片。
  */
 export function concatCaptions(ids: string[], jobs: Job[], durations: number[]) {
-  if (durations.length !== ids.length) throw new Error('成片时长数量与勾选任务不一致');
+  if (durations.length !== ids.length) throw new Error('成片时长数量与选中任务不一致');
   const byId = new Map(jobs.map((job) => [job.id, job]));
   const lines: Caption[] = [];
   const sources: CaptionMergeSource[] = [];

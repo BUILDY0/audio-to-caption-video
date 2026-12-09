@@ -73,7 +73,7 @@ export function GroupMergeDialog({ videos, busy, error, onSubmit, onClose }: Pro
       >
         <header className="dialog-header">
           <h2 id="group-merge-title">分组合并选中视频</h2>
-          <p className="dialog-header-meta">已勾选 {videos.length} 个视频</p>
+          <p className="dialog-header-meta">已选中 {videos.length} 个视频</p>
         </header>
         <div className="translate-dialog-body">
           <div className="field-grid">
@@ -106,7 +106,7 @@ export function GroupMergeDialog({ videos, busy, error, onSubmit, onClose }: Pro
             <div className="inline-error" role="alert">
               {plan.error ||
                 error ||
-                `有 ${plan.oversized} 个分组超过单次合并上限 10 个视频，请调整正则或勾选范围。`}
+                `有 ${plan.oversized} 个分组超过单次合并上限 10 个视频，请调整正则或选中范围。`}
             </div>
           )}
           <div className="group-merge-table-wrap">

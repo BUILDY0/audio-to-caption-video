@@ -220,7 +220,7 @@ export async function buildApp() {
       const record = mergeManager.merges.find((item) => item.id === mergeId);
       if (!record) throw new Error('找不到合并成片记录');
       if (record.sources.map((source) => source.id).join(',') !== ids.join(','))
-        throw new Error('勾选顺序与合并成片不一致，无法生成对应字幕');
+        throw new Error('选中顺序与合并成片不一致，无法生成对应字幕');
       durations = record.sourceDurations;
     }
     return captionMergeManager.create(ids, batchQueue.jobs, translate, { mergeId, durations });
