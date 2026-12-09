@@ -18,12 +18,16 @@ import {
   insertCaptionRow,
   presetImageUrls,
   formatDuration,
+  formatDurationCompact,
   totalDurationMs,
   efficiencyRatio,
   formatEfficiencyRatio,
   durationTooltip,
   videoFileName,
   createdAtLabel,
+  operationPercent,
+  operationKindForBusy,
+  jobDetailSections,
   type Model,
 } from '../web/ui-state';
 const job = (status: Job['status']): Job => ({
@@ -227,6 +231,15 @@ describe('任务详情展示辅助函数', () => {
     expect(formatDuration(83_000)).toBe('1 分 23 秒');
     expect(formatDuration(3_723_000)).toBe('1 小时 2 分');
   });
+  it('任务行紧凑时长用秒 / 分:秒 / 时:分:秒，不损失完整读法', () => {
+    expect(formatDurationCompact(undefined)).toBe('—');
+    expect(formatDurationCompact(-1)).toBe('—');
+    expect(formatDurationCompact(1234)).toBe('1.2s');
+    expect(formatDurationCompact(83_000)).toBe('1:23');
+    expect(formatDurationCompact(765_000)).toBe('12:45');
+    expect(formatDurationCompact(3_723_000)).toBe('1:02:03');
+    expect(formatDuration(765_000)).toBe('12 分 45 秒');
+  });
   it('总耗时为转录加渲染的处理时间，缺任一阶段或旧任务显示占位', () => {
     expect(
       totalDurationMs({
@@ -237,6 +250,14 @@ describe('任务详情展示辅助函数', () => {
         finishedAt: '2026-01-01T00:01:23.000Z',
       }),
     ).toBe(57_200);
+    expect(
+      totalDurationMs({
+        ...job('done'),
+        transcriptionMs: 5_600,
+        renderMs: 51_600,
+        translationMs: 2_400,
+      }),
+    ).toBe(59_600);
     expect(totalDurationMs({ ...job('awaiting-review'), transcriptionMs: 5_600 })).toBeUndefined();
     expect(
       totalDurationMs({
@@ -298,6 +319,9 @@ describe('任务详情展示辅助函数', () => {
     expect(createdAtLabel(iso)).toBe(
       `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`,
     );
+    expect(createdAtLabel(iso, true)).toBe(
+      `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`,
+    );
     expect(createdAtLabel('')).toBe('—');
     expect(createdAtLabel(undefined)).toBe('—');
     expect(createdAtLabel('not-a-date')).toBe('—');
@@ -314,5 +338,124 @@ describe('任务详情展示辅助函数', () => {
       '/presets/title.png',
     ]);
     expect(presetImageUrls(presets)).toContain('/presets/bg.png');
+  });
+});
+describe('任务详情真实 JSON 键值', () => {
+  const rowAt = (sections: ReturnType<typeof jobDetailSections>, path: string, key: string) =>
+    sections.find((section) => section.path === path)!.rows.find((row) => row.key === key)!;
+  it('按对象路径派生分组，键为「中文说明（真实 key）」且值保持原始 JSON', () => {
+    const sections = jobDetailSections(job('pending'));
+    expect(sections.map((section) => section.path)).toEqual([
+      'job',
+      'settings',
+      'settings.waveform',
+    ]);
+    expect(sections[0].title).toBe('job · 任务');
+    expect(sections[1].title).toBe('settings · 任务配置快照');
+    expect(rowAt(sections, 'job', 'name')).toMatchObject({
+      label: '文件名（name）',
+      value: '"a.wav"',
+    });
+    expect(rowAt(sections, 'job', 'status').value).toBe('"pending"');
+    expect(rowAt(sections, 'job', 'status').hint).toBe('状态名称：排队中');
+    expect(rowAt(sections, 'settings', 'width').label).toBe('宽度（width）');
+    expect(rowAt(sections, 'settings', 'width').value).toBe('1920');
+    expect(rowAt(sections, 'settings', 'bgImage').value).toBe('null');
+    expect(rowAt(sections, 'settings', 'review').value).toBe('true');
+    expect(rowAt(sections, 'settings', 'translateAfterRender').value).toBe('false');
+    expect(rowAt(sections, 'settings', 'translateLanguage').label).toBe(
+      '目标语言（translateLanguage）',
+    );
+    expect(rowAt(sections, 'settings', 'waveform').json).toContain('"numberOfBars": 64');
+    expect(rowAt(sections, 'settings.waveform', 'numberOfBars')).toMatchObject({
+      label: '波形柱数（numberOfBars）',
+      value: '64',
+    });
+    expect(rowAt(sections, 'job', 'translationMs')).toBeUndefined();
+  });
+  it('嵌套对象、数组与耗时 hover 能效随真实任务数据更新', () => {
+    const props = videoPropsSchema.parse({
+      audioSrc: 'a.wav',
+      durationMs: 127_054.5,
+      lines: [{ text: 'Hi', startMs: 0, endMs: 1000 }],
+    });
+    const done: Job = {
+      ...job('done'),
+      props,
+      modelUsed: 'tiny.en',
+      backendUsed: 'whisper-cpp',
+      transcriptionMs: 5_593,
+      renderMs: 51_600,
+      translationMs: 5_593,
+      transcriptionConfig: {
+        backend: 'cpu',
+        modelId: 'tiny.en',
+        language: 'en',
+        speechStartSec: 0,
+      },
+      settings: {
+        ...defaultForm,
+        translateAfterRender: true,
+        bgImage: 'http://127.0.0.1:3001/media/bg%20image.png',
+      },
+      translation: {
+        language: 'zh',
+        url: '/outputs/test.zh.deepl.srt',
+        backend: 'deepl',
+        createdAt: '2026-01-01T00:00:00.000Z',
+      },
+    };
+    const sections = jobDetailSections(done);
+    expect(sections.map((section) => section.path)).toEqual([
+      'job',
+      'settings',
+      'props',
+      'transcriptionConfig',
+      'translation',
+      'settings.waveform',
+      'props.waveform',
+    ]);
+    expect(rowAt(sections, 'job', 'settings').value).toBe(
+      `对象 · ${Object.keys(done.settings).length} 个字段`,
+    );
+    expect(rowAt(sections, 'job', 'settings').json).toContain('"translateAfterRender": true');
+    expect(rowAt(sections, 'settings', 'bgImage').value).toBe(
+      '"http://127.0.0.1:3001/media/bg%20image.png"',
+    );
+    expect(rowAt(sections, 'props', 'lines').value).toBe('数组 · 1 项');
+    expect(rowAt(sections, 'props', 'lines').json).toContain('"text": "Hi"');
+    expect(rowAt(sections, 'translation', 'language').label).toBe('译文语言（language）');
+    expect(rowAt(sections, 'translation', 'url').value).toBe('"/outputs/test.zh.deepl.srt"');
+    expect(rowAt(sections, 'transcriptionConfig', 'modelId').value).toBe('"tiny.en"');
+    expect(rowAt(sections, 'job', 'translationMs').value).toBe('5593');
+    expect(rowAt(sections, 'job', 'translationMs').hint).toContain(
+      '音频时长 2 分 7 秒 ÷ 翻译耗时 5.6 秒 = 22.7× 实时（RTF 0.044）',
+    );
+    expect(rowAt(sections, 'props', 'durationMs').hint).toContain('音频时长 2 分 7 秒');
+    expect(rowAt(sections, 'job', 'output')).toBeUndefined();
+  });
+});
+
+describe('非 job 级操作进度展示', () => {
+  it('单步操作只在拿到细分阶段后给出百分比，且限制在 0..100', () => {
+    expect(operationPercent(undefined)).toBeUndefined();
+    expect(operationPercent({ done: 0, total: 1 })).toBeUndefined();
+    expect(operationPercent({ done: 0.5, total: 1 })).toBe(50);
+    expect(operationPercent({ done: 1, total: 1 })).toBe(100);
+    expect(operationPercent({ done: 1.3, total: 4 })).toBe(33);
+    expect(operationPercent({ done: 0, total: 4 })).toBe(0);
+    expect(operationPercent({ done: 1, total: 4 })).toBe(25);
+    expect(operationPercent({ done: 2, total: 3 })).toBe(67);
+    expect(operationPercent({ done: -2, total: 4 })).toBe(0);
+    expect(operationPercent({ done: 9, total: 4 })).toBe(100);
+    expect(operationPercent({ done: 1, total: 0 })).toBeUndefined();
+  });
+  it('busy 标签映射到服务端操作类型', () => {
+    expect(operationKindForBusy(null)).toBeNull();
+    expect(operationKindForBusy('translate-batch')).toBe('translate-batch');
+    expect(operationKindForBusy('merge-groups')).toBe('merge-groups');
+    expect(operationKindForBusy('caption-for-merge')).toBe('caption-merge');
+    expect(operationKindForBusy('upload')).toBeNull();
+    expect(operationKindForBusy('batch-action')).toBeNull();
   });
 });

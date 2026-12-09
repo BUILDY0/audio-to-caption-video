@@ -12,7 +12,12 @@ import { probeLocalLlm, translateWithLocalLlm } from './translate-local-llm';
 /** Every backend returns one translated string per input caption, in the same order. */
 export interface Translator {
   readonly id: TranslationBackend;
-  translate(texts: string[], target: TranslationLanguage): Promise<string[]>;
+  /** onProgress 上报已完成批次占全部字幕段的比例（0..1）。 */
+  translate(
+    texts: string[],
+    target: TranslationLanguage,
+    onProgress?: (ratio: number) => void,
+  ): Promise<string[]>;
 }
 export const translators: Record<TranslationBackend, Translator> = {
   deepl: { id: 'deepl', translate: translateWithDeepL },

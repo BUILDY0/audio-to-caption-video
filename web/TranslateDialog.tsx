@@ -1,4 +1,6 @@
 import { Fragment, useEffect, useRef } from 'react';
+import type { Operation } from '../server/operations';
+import { OperationProgress } from './OperationProgress';
 import {
   translationBackends,
   translationLanguages,
@@ -17,6 +19,7 @@ type Props = {
   onBackend: (value: TranslationBackend) => void;
   backends: TranslationBackendStatus[];
   busy: boolean;
+  operation?: Operation;
   error?: string;
   onSubmit: () => void;
   onClose: () => void;
@@ -51,6 +54,7 @@ export function TranslateDialog({
   onBackend,
   backends,
   busy,
+  operation,
   error,
   onSubmit,
   onClose,
@@ -181,10 +185,9 @@ export function TranslateDialog({
             </div>
           )}
         </div>
+        <OperationProgress busy={busy} operation={operation} fallback="正在翻译…" />
         <footer className="dialog-footer">
-          <span className="dialog-footer-status">
-            {busy ? '正在翻译…' : `当前后端：${selected?.label ?? backend}`}
-          </span>
+          <span className="dialog-footer-status">{`当前后端：${selected?.label ?? backend}`}</span>
           <div className="dialog-footer-actions">
             <button className="button primary" disabled={busy} onClick={onSubmit}>
               {busy ? '处理中…' : batch ? `批量生成 ${count} 份译文` : '生成译文'}

@@ -11,6 +11,7 @@ import { loadPresetAssets, queuePresetSave } from './presets';
 import { batchQueue } from './batch';
 import { mergeManager, type MergeRecord } from './merge';
 import { captionMergeManager, type CaptionMergeRecord } from './caption-merge';
+import { operationProgress } from './operations';
 import { probeTranslators } from './translate';
 import { studioManager } from './studio';
 import { modelManager } from './models/manager';
@@ -166,18 +167,36 @@ export async function buildApp() {
   app.get('/api/merges', async () => ({ merges: mergeManager.merges }));
   app.post('/api/merges', async (req) => {
     const { ids, captions } = mergeSchema.parse(req.body);
-    const merge = await mergeManager.create(ids, batchQueue.jobs);
-    if (!captions) return { merge };
-    try {
-      const result = await captionMergeManager.create(ids, batchQueue.jobs, captions.translate, {
-        mergeId: merge.id,
-        durations: merge.sourceDurations,
-      });
-      return { merge, captionMerge: result.merge, warning: result.warning };
-    } catch (e) {
-      // 成片已完成：字幕失败单独报告，不回滚视频。
-      return { merge, captionError: e instanceof Error ? e.message : String(e) };
-    }
+    return operationProgress.track(
+      'merge',
+      '正在校验并合并成片',
+      captions ? 2 : 1,
+      async (report) => {
+        const merge = await mergeManager.create(ids, batchQueue.jobs, (ratio) =>
+          report(Math.max(0, Math.min(1, ratio))),
+        );
+        if (!captions) {
+          report(1, '合并成片已完成');
+          return { merge };
+        }
+        report(1, '正在生成对应合并字幕');
+        try {
+          const result = await captionMergeManager.create(
+            ids,
+            batchQueue.jobs,
+            captions.translate,
+            { mergeId: merge.id, durations: merge.sourceDurations },
+            (ratio) => report(1 + Math.max(0, Math.min(1, ratio))),
+          );
+          report(2, '合并字幕已完成');
+          return { merge, captionMerge: result.merge, warning: result.warning };
+        } catch (e) {
+          // 成片已完成：字幕失败单独报告，不回滚视频。
+          report(2, '合并字幕未完成，成片已保留');
+          return { merge, captionError: e instanceof Error ? e.message : String(e) };
+        }
+      },
+    );
   });
   app.post('/api/merges/:id/delete', async (req) =>
     mergeManager.remove((req.params as { id: string }).id),
@@ -185,53 +204,91 @@ export async function buildApp() {
   // 分组合并：每组按给定顺序创建一条合并记录，单组失败不影响其余分组。
   app.post('/api/merges/groups', async (req) => {
     const { groups, captions } = mergeGroupsSchema.parse(req.body);
-    const merges: MergeRecord[] = [];
-    const captionMerges: CaptionMergeRecord[] = [];
-    const errors: { group: number; error: string }[] = [];
-    for (const [index, ids] of groups.entries()) {
-      try {
-        const merge = await mergeManager.create(ids, batchQueue.jobs);
-        merges.push(merge);
-        if (captions) {
+    return operationProgress.track(
+      'merge-groups',
+      `正在分组合并 ${groups.length} 组${captions ? '成片与对应字幕' : '成片'}`,
+      groups.length,
+      async (report) => {
+        const merges: MergeRecord[] = [];
+        const captionMerges: CaptionMergeRecord[] = [];
+        const errors: { group: number; error: string }[] = [];
+        for (const [index, ids] of groups.entries()) {
+          // done 即已处理完的组数（包含失败的组），单项失败不中断整批。
+          report(index, `正在合并第 ${index + 1}/${groups.length} 组`);
           try {
-            const result = await captionMergeManager.create(
-              ids,
-              batchQueue.jobs,
-              captions.translate,
-              { mergeId: merge.id, durations: merge.sourceDurations },
+            // 带对应字幕时，一组的前半段给成片、后半段给字幕，避免进度回退。
+            const scale = captions ? 0.5 : 1;
+            const merge = await mergeManager.create(ids, batchQueue.jobs, (ratio) =>
+              report(index + scale * Math.max(0, Math.min(1, ratio))),
             );
-            captionMerges.push(result.merge);
-            if (result.warning)
-              errors.push({ group: index + 1, error: result.warning });
+            merges.push(merge);
+            if (captions) {
+              try {
+                const result = await captionMergeManager.create(
+                  ids,
+                  batchQueue.jobs,
+                  captions.translate,
+                  { mergeId: merge.id, durations: merge.sourceDurations },
+                  (ratio) => report(index + 0.5 + 0.5 * Math.max(0, Math.min(1, ratio))),
+                );
+                captionMerges.push(result.merge);
+                if (result.warning)
+                  errors.push({ group: index + 1, error: result.warning });
+              } catch (e) {
+                errors.push({
+                  group: index + 1,
+                  error: '合并字幕失败：' + (e instanceof Error ? e.message : String(e)),
+                });
+              }
+            }
           } catch (e) {
-            errors.push({
-              group: index + 1,
-              error: '合并字幕失败：' + (e instanceof Error ? e.message : String(e)),
-            });
+            errors.push({ group: index + 1, error: e instanceof Error ? e.message : String(e) });
           }
         }
-      } catch (e) {
-        errors.push({ group: index + 1, error: e instanceof Error ? e.message : String(e) });
-      }
-    }
-    return { merges, captionMerges, errors };
+        report(groups.length, '正在整理分组结果');
+        return { merges, captionMerges, errors };
+      },
+    );
   });
   app.get('/api/caption-merges', async () => ({ captionMerges: captionMergeManager.merges }));
   app.post('/api/caption-merges', async (req) => {
     const { ids, translate, mergeId } = captionMergeSchema.parse(req.body);
-    let durations: number[] | undefined;
-    if (mergeId) {
-      const record = mergeManager.merges.find((item) => item.id === mergeId);
-      if (!record) throw new Error('找不到合并成片记录');
-      if (record.sources.map((source) => source.id).join(',') !== ids.join(','))
-        throw new Error('选中顺序与合并成片不一致，无法生成对应字幕');
-      durations = record.sourceDurations;
-    }
-    return captionMergeManager.create(ids, batchQueue.jobs, translate, { mergeId, durations });
+    return operationProgress.track(
+      'caption-merge',
+      translate ? '正在合并字幕并生成译文' : '正在读取时长并合并字幕',
+      1,
+      async (report) => {
+        let durations: number[] | undefined;
+        if (mergeId) {
+          const record = mergeManager.merges.find((item) => item.id === mergeId);
+          if (!record) throw new Error('找不到合并成片记录');
+          if (record.sources.map((source) => source.id).join(',') !== ids.join(','))
+            throw new Error('选中顺序与合并成片不一致，无法生成对应字幕');
+          durations = record.sourceDurations;
+        }
+        const result = await captionMergeManager.create(
+          ids,
+          batchQueue.jobs,
+          translate,
+          { mergeId, durations },
+          (ratio) => report(Math.max(0, Math.min(1, ratio))),
+        );
+        report(1, '合并字幕已完成');
+        return result;
+      },
+    );
   });
   app.post('/api/caption-merges/groups', async (req) => {
     const { groups, translate } = captionMergeGroupsSchema.parse(req.body);
-    return captionMergeManager.createGroups(groups, batchQueue.jobs, translate);
+    return operationProgress.track(
+      'caption-merge-groups',
+      `正在分组合并 ${groups.length} 组字幕`,
+      groups.length,
+      async (report) =>
+        captionMergeManager.createGroups(groups, batchQueue.jobs, translate, (done, label) =>
+          report(done, label),
+        ),
+    );
   });
   app.post('/api/caption-merges/:id/delete', async (req) =>
     captionMergeManager.remove((req.params as { id: string }).id),
@@ -268,7 +325,21 @@ export async function buildApp() {
         backend: z.enum(['deepl', 'local-llm']).default('deepl'),
       })
       .parse(req.body);
-    return batchQueue.translate((req.params as { id: string }).id, targetLanguage, backend);
+    return operationProgress.track(
+      'translate',
+      `正在用${backend === 'deepl' ? ' DeepL ' : ' 本机 LLM '}生成译文字幕`,
+      1,
+      async (report) => {
+        const result = await batchQueue.translate(
+          (req.params as { id: string }).id,
+          targetLanguage,
+          backend,
+          (ratio) => report(Math.max(0, Math.min(1, ratio))),
+        );
+        report(1, '译文字幕已生成');
+        return result;
+      },
+    );
   });
   app.post('/api/jobs/actions', async (req) => {
     const { action, ids } = jobActionSchema.parse(req.body);
@@ -276,7 +347,13 @@ export async function buildApp() {
   });
   app.post('/api/jobs/translate-batch', async (req) => {
     const { ids, targetLanguage, backend } = translateBatchSchema.parse(req.body);
-    return batchQueue.translateMany(ids, targetLanguage, backend);
+    return operationProgress.track(
+      'translate-batch',
+      `正在翻译 ${ids.length} 个任务`,
+      ids.length,
+      async (report) =>
+        batchQueue.translateMany(ids, targetLanguage, backend, (done, label) => report(done, label)),
+    );
   });
   app.post('/api/jobs/:id/review', async (req) => {
     const { review } = z.object({ review: z.boolean() }).parse(req.body);
@@ -324,7 +401,18 @@ export async function buildApp() {
               jobs: batchQueue.jobs,
               merges: mergeManager.merges,
               captionMerges: captionMergeManager.merges,
+              operations: operationProgress.operations,
             }) +
+            '\n\n',
+        );
+    };
+    // jobs 快照可能接近 1MB，进度上报又很频繁：只发几十字节的独立事件，
+    // 避免每个批次都重复推送全量任务数据。
+    const sendOperations = () => {
+      if (!reply.raw.destroyed)
+        reply.raw.write(
+          'event: operations\ndata: ' +
+            JSON.stringify({ operations: operationProgress.operations }) +
             '\n\n',
         );
     };
@@ -332,6 +420,7 @@ export async function buildApp() {
     batchQueue.on('change', send);
     mergeManager.on('change', send);
     captionMergeManager.on('change', send);
+    operationProgress.on('change', sendOperations);
     const heartbeat = setInterval(() => {
       if (!reply.raw.destroyed) reply.raw.write(': keepalive\n\n');
     }, 15000);
@@ -340,6 +429,7 @@ export async function buildApp() {
       batchQueue.off('change', send);
       mergeManager.off('change', send);
       captionMergeManager.off('change', send);
+      operationProgress.off('change', sendOperations);
     });
   });
   try {

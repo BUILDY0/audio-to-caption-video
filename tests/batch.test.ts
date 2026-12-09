@@ -438,14 +438,56 @@ describe('任务只关联一份译文字幕', () => {
     expect(files.some((file) => file.endsWith('.en.local-llm.srt'))).toBe(true);
     expect(job.props?.lines[0].text).toBe('original');
   });
+  it('手动与批量翻译都按任务记录最近一次翻译耗时', async () => {
+    const queue = createQueue({
+      getTranslator: () => ({
+        id: 'deepl',
+        translate: async (texts: string[]) => {
+          await new Promise((resolve) => setTimeout(resolve, 12));
+          return texts.map(() => '译文');
+        },
+      }),
+    });
+    const job = await ready(queue);
+    expect(job.translationMs).toBeUndefined();
+    await queue.translate(job.id, 'zh', 'deepl');
+    expect(job.translationMs).toBeGreaterThanOrEqual(10);
+    await queue.translateMany([job.id], 'ja');
+    expect(job.translation?.language).toBe('ja');
+    expect(job.translationMs).toBeGreaterThanOrEqual(10);
+  });
   it('批量翻译逐个生成，单个失败不影响其余任务', async () => {
     const { queue } = translationQueue();
     const job = await ready(queue);
-    const result = await queue.translateMany([job.id, 'missing'], 'ja');
+    const progress: [number, string | undefined][] = [];
+    const result = await queue.translateMany([job.id, 'missing'], 'ja', 'deepl', (done, label) =>
+      progress.push([done, label]),
+    );
     expect(result.results).toHaveLength(1);
     expect(result.results[0].id).toBe(job.id);
     expect(result.errors[0].error).toContain('任务不存在');
     expect(job.translation?.language).toBe('ja');
+    expect(progress).toEqual([
+      [0, '正在翻译第 1/2 个任务'],
+      [1, '正在翻译第 2/2 个任务'],
+      [2, '正在整理翻译结果'],
+    ]);
+  });
+  it('批量翻译把后端批次比例映射到当前任务的进度区间', async () => {
+    const queue = createQueue({
+      getTranslator: () => ({
+        id: 'deepl',
+        translate: async (texts: string[], _target, onProgress?: (ratio: number) => void) => {
+          onProgress?.(0.5);
+          onProgress?.(1);
+          return texts.map(() => '译文');
+        },
+      }),
+    });
+    const job = await ready(queue);
+    const progress: number[] = [];
+    await queue.translateMany([job.id, 'missing'], 'ja', 'deepl', (done) => progress.push(done));
+    expect(progress).toEqual([0, 0.5, 1, 1, 2]);
   });
   it('加载旧版多后端译文时只保留最新一份', async () => {
     const legacy = [
@@ -523,6 +565,7 @@ describe('渲染后翻译列入任务调度', () => {
     );
     expect(job.output).toMatch(/mp4$/);
     expect(job.progress).toBe(100);
+    expect(job.translationMs).toBeGreaterThanOrEqual(0);
     expect(files.some((file) => file.endsWith('.ja.local-llm.srt'))).toBe(true);
     expect(job.props?.lines[0].text).toBe('original');
   });
@@ -535,6 +578,7 @@ describe('渲染后翻译列入任务调度', () => {
     await until(() => job.status === 'done');
     expect(calls).toEqual([]);
     expect(job.translation).toBeUndefined();
+    expect(job.translationMs).toBeUndefined();
   });
   it('渲染期间临时打开「需翻译」，渲染结束后按新值执行', async () => {
     let release = () => {};
@@ -607,6 +651,7 @@ describe('渲染后翻译列入任务调度', () => {
     expect(job.notice).toContain('DeepL 不可用');
     expect(job.error).toBeUndefined();
     expect(job.translation).toBeUndefined();
+    expect(job.translationMs).toBeUndefined();
   });
   it('翻译占用调度槽，jobConcurrency=1 时不启动下一任务', async () => {
     let release = () => {};

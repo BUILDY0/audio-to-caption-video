@@ -169,15 +169,22 @@ export class CaptionMergeManager extends EventEmitter {
     return parseProbeJson(text);
   }
   /** 未传入视频合并的实测值时，逐个成片 ffprobe，与 concat demuxer 使用同一 format.duration。 */
-  private async measureDurations(ids: string[], jobs: Job[], durations?: number[]) {
+  private async measureDurations(
+    ids: string[],
+    jobs: Job[],
+    durations?: number[],
+    onRatio?: (ratio: number) => void,
+  ) {
     if (
       durations?.length === ids.length &&
       durations.every((value) => Number.isFinite(value) && value > 0)
-    )
+    ) {
+      onRatio?.(0.2);
       return [...durations];
+    }
     const byId = new Map(jobs.map((job) => [job.id, job]));
     const measured: number[] = [];
-    for (const id of ids) {
+    for (const [index, id] of ids.entries()) {
       const job = byId.get(id);
       if (!job?.props?.lines.length) throw new Error('所选任务还没有字幕，转录完成后才能合并');
       if (!job.output)
@@ -192,6 +199,7 @@ export class CaptionMergeManager extends EventEmitter {
       const duration = (Number((await this.probe(file)).format?.duration) || 0) * 1000;
       if (duration <= 0) throw new Error('无法读取成片时长：' + name);
       measured.push(duration);
+      onRatio?.(0.2 * ((index + 1) / ids.length));
     }
     return measured;
   }
@@ -201,6 +209,7 @@ export class CaptionMergeManager extends EventEmitter {
     jobs: Job[],
     translation?: MergeTranslation,
     options: CreateOptions = {},
+    onRatio?: (ratio: number) => void,
   ): Promise<Result> {
     if (this.busy) throw new Error('已有合并字幕正在进行，请稍候');
     if (ids.length < 2) throw new Error('至少选择两个字幕');
@@ -211,13 +220,20 @@ export class CaptionMergeManager extends EventEmitter {
     this.busy = true;
     let createdFile = '';
     try {
-      const durations = await this.measureDurations(ids, jobs, options.durations);
+      const durations = await this.measureDurations(
+        ids,
+        jobs,
+        options.durations,
+        (ratio) => onRatio?.(ratio),
+      );
       const { lines, sources, durationMs } = concatCaptions(ids, jobs, durations);
+      onRatio?.(0.4);
       const stem = safeOutputName(sources[0].name),
         time = timestamp(),
         name = `${stem}-captions-${time}.srt`;
       await this.services.writeFile(path.join(OUT, name), toSrt(lines), 'utf8');
       createdFile = path.join(OUT, name);
+      onRatio?.(0.6);
       const record: CaptionMergeRecord = {
         id: randomUUID(),
         name,
@@ -235,6 +251,7 @@ export class CaptionMergeManager extends EventEmitter {
           const texts = await translator.translate(
             lines.map((line) => line.text),
             translation.targetLanguage as TranslationLanguage,
+            (ratio) => onRatio?.(0.6 + 0.3 * Math.max(0, Math.min(1, ratio))),
           );
           const translated = applyTranslations(lines, texts, durationMs);
           const translatedName =
@@ -251,8 +268,10 @@ export class CaptionMergeManager extends EventEmitter {
           warning = '译文生成失败：' + (e instanceof Error ? e.message : String(e));
         }
       }
+      onRatio?.(0.95);
       this.records.unshift(record);
       this.emitChange();
+      onRatio?.(1);
       return { merge: record, warning };
     } catch (e) {
       if (createdFile) await this.services.rm(createdFile, { force: true }).catch(() => {});
@@ -262,12 +281,21 @@ export class CaptionMergeManager extends EventEmitter {
     }
   }
   /** 分组合并：逐组按顺序创建，单组失败（或译文 warning）不影响其余分组。 */
-  async createGroups(groups: string[][], jobs: Job[], translation?: MergeTranslation) {
+  async createGroups(
+    groups: string[][],
+    jobs: Job[],
+    translation?: MergeTranslation,
+    onProgress?: (done: number, label?: string) => void,
+  ) {
     const captionMerges: CaptionMergeRecord[] = [];
     const errors: { group: number; error: string }[] = [];
     for (const [index, ids] of groups.entries()) {
+      // done 即已处理完的组数（含失败组），单项失败不中断整批。
+      onProgress?.(index, `正在合并第 ${index + 1}/${groups.length} 组字幕`);
       try {
-        const result = await this.create(ids, jobs, translation);
+        const result = await this.create(ids, jobs, translation, {}, (ratio) =>
+          onProgress?.(index + Math.max(0, Math.min(1, ratio))),
+        );
         captionMerges.push(result.merge);
         if (result.warning) errors.push({ group: index + 1, error: result.warning });
       } catch (e) {
@@ -277,6 +305,7 @@ export class CaptionMergeManager extends EventEmitter {
         });
       }
     }
+    onProgress?.(groups.length, '正在整理分组结果');
     return { captionMerges, errors };
   }
   async remove(id: string) {

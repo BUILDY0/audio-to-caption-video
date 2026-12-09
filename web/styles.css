@@ -803,9 +803,10 @@ textarea {
 }
 .job {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 95px auto;
+  /* 宽屏三列：信息 / 状态固定列宽，操作列吃掉剩余空间并把按钮推到行尾。 */
+  grid-template-columns: 420px 120px minmax(0, 1fr);
   gap: 12px;
-  padding: 13px 16px;
+  padding: 10px 14px;
   border-bottom: 1px solid #e9edf2;
   align-items: center;
 }
@@ -822,7 +823,7 @@ textarea {
   min-width: 0;
 }
 .job-title-row .job-name {
-  flex: 1;
+  flex: 0 1 auto;
   min-width: 0;
 }
 .merge-check {
@@ -860,10 +861,28 @@ textarea {
 .job-name:hover {
   text-decoration: underline;
 }
+.job-detail-button {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: #fff;
+  color: var(--muted);
+}
+.job-detail-button:hover {
+  color: var(--accent);
+  border-color: #a9bfd9;
+  background: #f0f5fb;
+}
 .job-details {
   display: flex;
   gap: 6px 14px;
-  margin-top: 7px;
+  margin-top: 5px;
   font-size: 10px;
   color: var(--muted);
 }
@@ -874,20 +893,44 @@ textarea {
   white-space: nowrap;
 }
 .job-details > span:last-child {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
-.job-meta {
+/* 分类分行：基础 / 耗时各占一行，字段用小间隔内联排布。 */
+.job-info-row {
   display: flex;
   flex-wrap: wrap;
-  gap: 3px 12px;
-  margin-top: 6px;
+  align-items: baseline;
+  gap: 1px 10px;
+  margin-top: 4px;
   font-size: 10px;
+  line-height: 1.5;
   color: var(--muted);
 }
-.job-meta b {
+.job-info-label {
+  flex: none;
+  font-size: 9px;
+  letter-spacing: 0.04em;
+  color: #8795a7;
+}
+.job-info-row > span:not(.job-info-label) {
+  white-space: nowrap;
+}
+.job-info-row b {
   font-weight: 500;
   color: #3b4a5e;
+  font-variant-numeric: tabular-nums;
+}
+.job-costs .job-efficiency {
+  margin-left: 4px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: #edf3fb;
+  color: var(--accent);
+  font-style: normal;
   font-variant-numeric: tabular-nums;
 }
 .job-file {
@@ -895,7 +938,7 @@ textarea {
   align-items: center;
   gap: 7px;
   min-width: 0;
-  margin-top: 6px;
+  margin-top: 4px;
   font-size: 10px;
   color: var(--muted);
 }
@@ -925,6 +968,7 @@ a.job-file-name:hover {
 }
 .job-state {
   font-size: 11px;
+  text-align: left;
 }
 .status {
   display: inline-block;
@@ -977,8 +1021,39 @@ a.job-file-name:hover {
   display: flex;
   justify-content: flex-end;
   align-items: center;
-  gap: 8px;
+  gap: 14px;
   flex-wrap: wrap;
+}
+.job-action-group,
+.job-download-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.job-download-group {
+  padding-left: 14px;
+  border-left: 1px solid var(--border);
+}
+.job-actions .button.small {
+  padding: 6px 10px;
+}
+.job-download-group .button.small {
+  background: #f2f7fe;
+  border-color: #b9cde6;
+  color: var(--accent);
+}
+.job-download-group .button.small:hover:not(:disabled) {
+  background: #e4effc;
+  border-color: #8fb0d8;
+}
+.job-actions .button.small.danger {
+  color: #a03d37;
+  border-color: #e6c4c0;
+}
+.job-actions .button.small.danger:hover:not(:disabled) {
+  background: #fff3f1;
+  border-color: #d9a9a3;
 }
 .translate-overlay {
   align-items: center;
@@ -998,6 +1073,73 @@ a.job-file-name:hover {
 .translate-dialog-body {
   padding: 16px 20px;
   overflow: auto;
+}
+.job-detail-dialog {
+  width: min(820px, 100%);
+}
+.job-detail-body {
+  padding: 12px 20px 18px;
+  overflow: auto;
+}
+.job-detail-body > .help {
+  margin: 0 0 12px;
+}
+.job-detail-group {
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+  margin-top: 12px;
+}
+.job-detail-group > .settings-group-title {
+  margin: 0 0 8px;
+}
+.job-detail-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  margin: 0;
+  font-size: 11px;
+}
+.job-detail-row {
+  display: grid;
+  grid-template-columns: minmax(150px, 210px) minmax(0, 1fr);
+  gap: 10px;
+  align-items: start;
+  padding: 4px 0;
+  border-bottom: 1px dashed #eef1f5;
+}
+.job-detail-row:last-child {
+  border-bottom: 0;
+}
+.job-detail-row dt {
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.job-detail-row dd {
+  margin: 0;
+  color: #3b4a5e;
+  min-width: 0;
+}
+.job-detail-row code {
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 11px;
+  color: #315c9b;
+}
+.job-detail-json summary {
+  cursor: pointer;
+  color: var(--accent);
+}
+.job-detail-json pre {
+  margin: 6px 0;
+  padding: 8px 10px;
+  max-height: 220px;
+  overflow: auto;
+  background: #f6f8fb;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  font-size: 10px;
+  line-height: 1.5;
+  white-space: pre-wrap;
 }
 .translate-dialog-body .field-grid {
   gap: 0 16px;
@@ -1180,6 +1322,69 @@ progress::-webkit-progress-value {
 }
 progress::-moz-progress-bar {
   background: #537ab0;
+}
+.operation-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 20px;
+  border-top: 1px solid var(--border);
+  background: #f4f8fd;
+  flex-shrink: 0;
+}
+.operation-progress-status {
+  font-size: 11px;
+  color: #315c9b;
+  line-height: 1.5;
+}
+.operation-progress-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.operation-progress-bar progress {
+  flex: 1;
+  width: auto;
+}
+.operation-progress-bar small {
+  min-width: 32px;
+  text-align: right;
+  font-size: 10px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.batch-bar > .operation-progress {
+  padding: 10px 0 0;
+  border-top: 0;
+  background: transparent;
+}
+.operation-progress-bar.pending {
+  position: relative;
+}
+.operation-progress-bar.pending progress {
+  opacity: 0.35;
+}
+.operation-progress-bar.pending::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 0;
+  right: 40px;
+  height: 4px;
+  margin-top: -2px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, transparent, #537ab0, transparent);
+  background-size: 45% 100%;
+  background-repeat: no-repeat;
+  animation: operation-sweep 1.5s linear infinite;
+}
+@keyframes operation-sweep {
+  from {
+    background-position: -45% 0;
+  }
+  to {
+    background-position: 145% 0;
+  }
 }
 .notification {
   position: fixed;
@@ -1689,6 +1894,10 @@ progress::-moz-progress-bar {
   }
   .group-merge-dialog .field-grid {
     grid-template-columns: 1fr;
+  }
+  .job-detail-row {
+    grid-template-columns: 1fr;
+    gap: 2px;
   }
   .group-merge-pool-list {
     max-height: 110px;

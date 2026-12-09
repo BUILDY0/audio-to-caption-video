@@ -1,6 +1,8 @@
 import { captionSchema, formSchema, type FormSettings, type Caption } from '../src/schema';
+import { translationBackends, translationLanguageLabel } from '../src/translation-languages';
 import { validateTimeline } from '../src/caption-utils';
 import type { Job } from '../server/batch';
+import type { Operation, OperationKind } from '../server/operations';
 export type Model = {
   id: string;
   engine: string;
@@ -65,9 +67,41 @@ export function formatDuration(ms?: number) {
   if (minutes < 60) return `${minutes} 分 ${totalSeconds % 60} 秒`;
   return `${Math.floor(minutes / 60)} 小时 ${minutes % 60} 分`;
 }
+/** 任务行用的紧凑时长：秒 / 分:秒 / 时:分:秒，完整读法仍在 hover 与详情弹窗里。 */
+export function formatDurationCompact(ms?: number) {
+  if (ms === undefined || !Number.isFinite(ms) || ms < 0) return '—';
+  if (ms < 60_000) return (ms / 1000).toFixed(1) + 's';
+  const totalSeconds = Math.round(ms / 1000);
+  const minutes = Math.floor(totalSeconds / 60);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  if (minutes < 60) return `${minutes}:${pad(totalSeconds % 60)}`;
+  return `${Math.floor(minutes / 60)}:${pad(minutes % 60)}:${pad(totalSeconds % 60)}`;
+}
+/**
+ * 非 job 级操作的完成百分比；done 可为小数（当前项内部的批次 / 阶段比例）。
+ * 单步操作还没有细分进度时不返回百分比，由不确定进度条表示，避免伪造刻度。
+ */
+export function operationPercent(operation?: Pick<Operation, 'done' | 'total'> | null) {
+  if (!operation || !Number.isFinite(operation.total) || operation.total <= 0) return undefined;
+  if (operation.total === 1 && operation.done <= 0) return undefined;
+  return Math.max(0, Math.min(100, Math.round((operation.done / operation.total) * 100)));
+}
+const operationKinds: OperationKind[] = [
+  'translate',
+  'translate-batch',
+  'merge',
+  'merge-groups',
+  'caption-merge',
+  'caption-merge-groups',
+];
+/** busy 标签到服务端操作类型；同一端点可由多个入口触发。 */
+export function operationKindForBusy(busy: string | null): OperationKind | null {
+  if (busy === 'caption-for-merge') return 'caption-merge';
+  return operationKinds.find((kind) => kind === busy) ?? null;
+}
 export function totalDurationMs(job: Job) {
   if (job.transcriptionMs === undefined || job.renderMs === undefined) return undefined;
-  return job.transcriptionMs + job.renderMs;
+  return job.transcriptionMs + job.renderMs + (job.translationMs ?? 0);
 }
 /** 音频时长 / 机器耗时的实时倍率：1× 表示与音频等长，越大越快。 */
 export function efficiencyRatio(audioMs?: number, costMs?: number) {
@@ -117,14 +151,13 @@ export function srtFileName(job: Job) {
   }
 }
 /** 任务创建时间（本地时间）；缺失或非 ISO 时间时显示占位符。 */
-export function createdAtLabel(iso?: string) {
+export function createdAtLabel(iso?: string, compact = false) {
   if (!iso) return '—';
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return '—';
   const pad = (n: number) => String(n).padStart(2, '0');
   return (
-    String(date.getFullYear()) +
-    '-' +
+    (compact ? '' : String(date.getFullYear()) + '-') +
     pad(date.getMonth() + 1) +
     '-' +
     pad(date.getDate()) +
@@ -133,6 +166,170 @@ export function createdAtLabel(iso?: string) {
     ':' +
     pad(date.getMinutes())
   );
+}
+export type JobDetailRow = {
+  key: string;
+  label: string;
+  value: string;
+  hint?: string;
+  /** 对象 / 数组的原始 JSON，弹窗内可展开查看。 */
+  json?: string;
+};
+export type JobDetailSection = { path: string; title: string; rows: JobDetailRow[] };
+/** 真实 key 的中文注释；弹窗仍按原始 JSON 取值，不做人类化转换。 */
+export const jobKeyLabels: Record<string, string> = {
+  id: '任务 ID',
+  assetId: '素材 ID',
+  name: '文件名',
+  title: '标题',
+  status: '状态',
+  progress: '进度',
+  stage: '阶段',
+  settings: '配置',
+  props: '视频参数',
+  backendUsed: '实际转录后端',
+  modelUsed: '实际模型',
+  transcriptionMs: '转录耗时',
+  renderMs: '渲染耗时',
+  translationMs: '翻译耗时',
+  startedAt: '开始时间',
+  finishedAt: '结束时间',
+  notice: '处理提示',
+  error: '失败原因',
+  output: '成片地址',
+  srt: '字幕地址',
+  translation: '关联译文',
+  createdAt: '创建时间',
+  stem: '产物名前缀',
+  outputStale: '成片已过期',
+  needsTranscription: '待重新转录',
+  sourceCaptions: '原始模型分段',
+  transcriptionConfig: '实际转录配置',
+  width: '宽度',
+  height: '高度',
+  fps: '帧率',
+  titleColor: '标题色',
+  titleImage: '标题图片',
+  bgImage: '背景图片',
+  backgroundColor: '背景色',
+  highlightColor: '高亮色',
+  captionColor: '字幕色',
+  remainingTimeColor: '倒计时颜色',
+  showRemainingTime: '显示倒计时',
+  waveformType: '波形样式',
+  waveform: '波形参数',
+  mode: '字幕模式',
+  backend: '转录后端',
+  modelId: '选择模型',
+  language: '音频语言',
+  speechStartSec: '语音起点',
+  review: '转录后校对',
+  translateAfterRender: '渲染后翻译',
+  translateLanguage: '目标语言',
+  translateBackend: '翻译后端',
+  jobConcurrency: '任务并发',
+  renderConcurrency: '渲染线程',
+  codec: '视频编码',
+  crf: '画质 CRF',
+  x264Preset: '编码预设',
+  audioCodec: '音频编码',
+  audioBitrateKbps: '音频码率',
+  jpegQuality: '抓帧质量',
+  pixelFormat: '像素格式',
+  audioSrc: '音频地址',
+  durationMs: '音频时长',
+  lines: '字幕行',
+  playedColor: '已播色',
+  unplayedColor: '未播色',
+  numberOfBars: '柱数',
+  barGap: '柱间距',
+  amplitude: '振幅',
+  url: '下载地址',
+};
+const sectionNotes: Record<string, string> = {
+  settings: '任务配置快照',
+  'settings.waveform': '波形参数',
+  props: '视频参数与字幕',
+  translation: '关联译文',
+  transcriptionConfig: '实际转录参数',
+};
+/** 同名 key 在不同对象下含义不同的少数情况，例如 translation.language 是目标语言。 */
+const pathLabels: Record<string, string> = {
+  'translation.language': '译文语言',
+  'translation.backend': '译文后端',
+  'translation.url': '译文地址',
+  'settings.waveform.numberOfBars': '波形柱数',
+};
+const detailLabel = (path: string, key: string) => {
+  const label = (path ? pathLabels[`${path}.${key}`] : undefined) ?? jobKeyLabels[key];
+  return label ? `${label}（${key}）` : key;
+};
+const scalarText = (value: unknown) => JSON.stringify(value) ?? 'null';
+const jsonText = (value: unknown) => JSON.stringify(value, null, 2) ?? 'null';
+/** 只在 hover 里补充可读信息，行内 value 始终保持原始 JSON 值。 */
+function detailHint(job: Job, path: string, key: string, raw: unknown): string | undefined {
+  const costLabels: Record<string, string> = {
+    transcriptionMs: '转录耗时',
+    renderMs: '渲染耗时',
+    translationMs: '翻译耗时',
+  };
+  if (!path && costLabels[key] && typeof raw === 'number')
+    return '单位：毫秒；效率比值 = 音频时长 / 机器耗时，RTF 为其倒数 · ' +
+      durationTooltip(job, raw, costLabels[key]);
+  if (key === 'durationMs' && typeof raw === 'number')
+    return `单位：毫秒；音频时长 ${formatDuration(raw)}（归一化后的音频）；效率比值 = 音频时长 / 机器耗时`;
+  if (
+    typeof raw === 'number' &&
+    ['progress', 'speechStartSec', 'audioBitrateKbps'].includes(key)
+  )
+    return { progress: '单位：%', speechStartSec: '单位：秒', audioBitrateKbps: '单位：kbps' }[key];
+  if (['createdAt', 'startedAt', 'finishedAt'].includes(key) && typeof raw === 'string')
+    return '本地时间：' + createdAtLabel(raw);
+  if (key === 'status' && typeof raw === 'string')
+    return '状态名称：' + (jobLabels[raw as Job['status']] ?? raw);
+  if (key === 'translateLanguage' && typeof raw === 'string')
+    return '目标语言：' + translationLanguageLabel(raw);
+  if (key === 'translateBackend' && typeof raw === 'string')
+    return '翻译后端：' + (translationBackends.find((item) => item.id === raw)?.label ?? raw);
+  if (key === 'output' && typeof raw === 'string') return '成片文件：' + videoFileName(job);
+  if (key === 'srt' && typeof raw === 'string') return '字幕文件：' + srtFileName(job);
+  return undefined;
+}
+/** 详情弹窗数据：按落盘 JSON 的对象路径派生分组，key 带中文注释、value 为原始 JSON 值。 */
+export function jobDetailSections(job: Job): JobDetailSection[] {
+  const sections: JobDetailSection[] = [];
+  const queue: { path: string; value: Record<string, unknown> }[] = [
+    { path: '', value: job as unknown as Record<string, unknown> },
+  ];
+  while (queue.length) {
+    const { path, value } = queue.shift()!;
+    const rows: JobDetailRow[] = Object.entries(value).flatMap(([key, raw]) => {
+      // JSON 落盘会丢掉 undefined，弹窗也不展示。
+      if (raw === undefined) return [];
+      const hint = detailHint(job, path, key, raw);
+      const base = { key, label: detailLabel(path, key), ...(hint ? { hint } : {}) };
+      if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+        const object = raw as Record<string, unknown>;
+        queue.push({ path: path ? `${path}.${key}` : key, value: object });
+        return [
+          {
+            ...base,
+            value: `对象 · ${Object.keys(object).length} 个字段`,
+            json: jsonText(object),
+          },
+        ];
+      }
+      if (Array.isArray(raw))
+        return [{ ...base, value: `数组 · ${raw.length} 项`, json: jsonText(raw) }];
+      return [{ ...base, value: scalarText(raw) }];
+    });
+    sections.push({
+      path: path || 'job',
+      title: path ? `${path}${sectionNotes[path] ? ' · ' + sectionNotes[path] : ''}` : 'job · 任务',
+      rows,
+    });
+  }
+  return sections;
 }
 export function bytes(value: number | null) {
   return value === null

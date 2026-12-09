@@ -48,6 +48,7 @@ export async function probeDeepLUsage(): Promise<TranslationUsage | null> {
 export async function translateWithDeepL(
   texts: string[],
   target: TranslationLanguage,
+  onProgress?: (ratio: number) => void,
 ): Promise<string[]> {
   const key = process.env.ACV_DEEPL_API_KEY?.trim();
   if (!key)
@@ -77,6 +78,7 @@ export async function translateWithDeepL(
     const part = data?.translations?.map((entry) => entry.text) ?? [];
     if (part.length !== chunk.length) throw new Error('DeepL 返回译文段数不匹配，已取消另存');
     results.push(...part);
+    onProgress?.(Math.min(1, (start + chunk.length) / texts.length));
   }
   return results;
 }

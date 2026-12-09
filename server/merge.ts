@@ -192,7 +192,7 @@ export class MergeManager extends EventEmitter {
     return parseProbeJson(text);
   }
   /** ids are the play order; the result is a new file, existing clips are never overwritten. */
-  async create(ids: string[], jobs: Job[]) {
+  async create(ids: string[], jobs: Job[], onRatio?: (ratio: number) => void) {
     if (this.busy) throw new Error('已有合并正在进行，请稍候');
     if (ids.length < 2) throw new Error('至少选择两个视频');
     if (ids.length > 10) throw new Error('一次最多合并 10 个视频');
@@ -231,7 +231,10 @@ export class MergeManager extends EventEmitter {
         durationMs += currentDuration;
         files.push(file);
         sources.push({ id: job.id, name: job.name, title: job.title });
+        // 前半段是逐段 ffprobe 校验，后半段是 ffmpeg 拼接与产物登记。
+        onRatio?.(0.5 * ((index + 1) / ids.length));
       }
+      onRatio?.(0.55);
       await this.services.writeFile(listFile, concatList(files), 'utf8');
       const name = firstName + '-merge-' + timestamp() + '.mp4';
       createdFile = path.join(OUT, name);
@@ -257,6 +260,7 @@ export class MergeManager extends EventEmitter {
         ],
         {},
       );
+      onRatio?.(0.9);
       const record: MergeRecord = {
         id: randomUUID(),
         name,

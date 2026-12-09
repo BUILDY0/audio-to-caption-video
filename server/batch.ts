@@ -59,6 +59,8 @@ export type Job = {
   modelUsed?: string;
   transcriptionMs?: number;
   renderMs?: number;
+  /** 最近一次为该任务生成译文字幕的机器耗时；手动、批量与渲染后调度翻译共用。 */
+  translationMs?: number;
   startedAt?: string;
   finishedAt?: string;
   notice?: string;
@@ -239,13 +241,16 @@ export class BatchQueue extends EventEmitter {
     job: Job,
     language: TranslationLanguage,
     backend: TranslationBackend,
+    onRatio?: (ratio: number) => void,
   ) {
+    const translationStart = Date.now();
     const lines = job.props!.lines;
     const translated = applyTranslations(
       lines,
       await this.services.getTranslator(backend).translate(
         lines.map((line) => line.text),
         language,
+        onRatio,
       ),
       job.props!.durationMs,
     );
@@ -254,18 +259,23 @@ export class BatchQueue extends EventEmitter {
     await this.services.writeFile(path.join(OUT, file), toSrt(translated), 'utf8');
     const url = '/outputs/' + encodeURIComponent(file);
     const entry: JobTranslation = { language, url, backend, createdAt: new Date().toISOString() };
-    this.update(job, { translation: entry });
+    this.update(job, { translation: entry, translationMs: Date.now() - translationStart });
     return { language, url, backend };
   }
   /** 手动翻译是独立任务：不改 Job 状态、不进 pump()，只用 translating 集合防重复点击。 */
-  async translate(id: string, language: string, backend: TranslationBackend = 'deepl') {
+  async translate(
+    id: string,
+    language: string,
+    backend: TranslationBackend = 'deepl',
+    onRatio?: (ratio: number) => void,
+  ) {
     if (!isTranslationLanguage(language)) throw new Error('不支持的目标语言：' + language);
     const job = this.get(id);
     if (!job.props?.lines.length) throw new Error('任务还没有字幕，转录完成后才能翻译');
     if (this.translating.has(id)) throw new Error('该任务的译文正在生成，请稍候');
     this.translating.add(id);
     try {
-      return await this.writeTranslation(job, language, backend);
+      return await this.writeTranslation(job, language, backend, onRatio);
     } finally {
       this.translating.delete(id);
     }
@@ -287,7 +297,12 @@ export class BatchQueue extends EventEmitter {
     }
   }
   /** 批量翻译逐个生成，单个任务失败不影响其余任务；新译文始终是任务唯一关联的译文。 */
-  async translateMany(ids: string[], language: string, backend: TranslationBackend = 'deepl') {
+  async translateMany(
+    ids: string[],
+    language: string,
+    backend: TranslationBackend = 'deepl',
+    onProgress?: (done: number, label?: string) => void,
+  ) {
     if (!isTranslationLanguage(language)) throw new Error('不支持的目标语言：' + language);
     const results: {
       id: string;
@@ -296,13 +311,22 @@ export class BatchQueue extends EventEmitter {
       backend: TranslationBackend;
     }[] = [];
     const errors: { id: string; error: string }[] = [];
-    for (const id of ids) {
+    for (const [index, id] of ids.entries()) {
+      // done 即已处理完的任务数（含失败任务），单项失败不中断整批。
+      onProgress?.(index, `正在翻译第 ${index + 1}/${ids.length} 个任务`);
       try {
-        results.push({ id, ...(await this.translate(id, language, backend)) });
+        // 翻译后端按批次回报比例，映射到当前这一项的区间，进度条在单项内也会推进。
+        results.push({
+          id,
+          ...(await this.translate(id, language, backend, (ratio) =>
+            onProgress?.(index + Math.max(0, Math.min(1, ratio))),
+          )),
+        });
       } catch (e) {
         errors.push({ id, error: e instanceof Error ? e.message : String(e) });
       }
     }
+    onProgress?.(ids.length, '正在整理翻译结果');
     return { results, errors };
   }
 

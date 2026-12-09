@@ -190,11 +190,28 @@ describe('合并字幕记录', () => {
   });
   it('分组合并逐组创建，单组失败不中断其余分组', async () => {
     const h = harness();
+    const progress: [number, string | undefined][] = [];
     const result = await h.manager.createGroups(
       [['a', 'b'], ['a', 'a'], ['b', 'a']],
       jobs,
       { targetLanguage: 'zh', backend: 'deepl' },
+      (done, label) => progress.push([done, label]),
     );
+    const done = progress.map(([value]) => value);
+    expect(progress.filter(([, label]) => label).map(([, label]) => label)).toEqual([
+      '正在合并第 1/3 组字幕',
+      '正在合并第 2/3 组字幕',
+      '正在合并第 3/3 组字幕',
+      '正在整理分组结果',
+    ]);
+    expect(done[0]).toBe(0);
+    expect(done.at(-1)).toBe(3);
+    // 组内阶段把整数项拆成小数，进度条在单项执行期间也会推进，且从不回退。
+    expect(done.every((value, index) => index === 0 || value >= done[index - 1])).toBe(true);
+    // 成功的两组都有组内小数进度；第二组因重复选中直接失败，没有阶段上报。
+    expect(done.some((value) => value > 0 && value < 1)).toBe(true);
+    expect(done.some((value) => value > 2 && value < 3)).toBe(true);
+    expect(done.some((value) => value > 1 && value < 2)).toBe(false);
     expect(result.captionMerges).toHaveLength(2);
     expect(result.errors).toHaveLength(1);
     expect(result.errors[0].group).toBe(2);

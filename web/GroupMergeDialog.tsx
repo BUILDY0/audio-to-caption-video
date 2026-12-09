@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import type { Operation } from '../server/operations';
+import { OperationProgress } from './OperationProgress';
 import {
   captionMergeProductName,
   mergeTimestamp,
@@ -11,6 +13,7 @@ type Props = {
   /** 视频分组沿用 MP4 命名，字幕分组沿用 SRT 命名与文案。 */
   mode?: 'video' | 'caption';
   busy: boolean;
+  operation?: Operation;
   error?: string;
   onSubmit: (groups: string[][]) => void;
   onClose: () => void;
@@ -19,6 +22,7 @@ export function GroupMergeDialog({
   videos,
   mode = 'video',
   busy,
+  operation,
   error,
   onSubmit,
   onClose,
@@ -248,6 +252,7 @@ export function GroupMergeDialog({
             </table>
           </div>
         </div>
+        <OperationProgress busy={busy} operation={operation} fallback={`正在分组合并${label}…`} />
         <footer className="dialog-footer">
           <span className="dialog-footer-status">
             {`${plan.groups.length} 个可合并分组 · 舍弃 ${plan.discarded} 个未匹配${label}`}

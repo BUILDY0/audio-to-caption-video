@@ -193,6 +193,7 @@ async function translateChunk(
 export async function translateWithLocalLlm(
   texts: string[],
   target: TranslationLanguage,
+  onProgress?: (ratio: number) => void,
 ): Promise<string[]> {
   const { url, model, apiKey, glossary } = localLlmConfig();
   if (!texts.length) return [];
@@ -209,6 +210,7 @@ export async function translateWithLocalLlm(
       .slice(contextStart, start)
       .map((source, i) => ({ source, translated: results[contextStart + i] ?? '' }));
     results.push(...(await translateChunk(chunk, target, { glossary, context, noThink }, config)));
+    onProgress?.(Math.min(1, (start + chunk.length) / texts.length));
   }
   return results;
 }

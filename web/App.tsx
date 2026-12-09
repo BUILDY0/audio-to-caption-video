@@ -4,6 +4,8 @@ import { SettingsPanel } from './SettingsPanel';
 import { CaptionEditor } from './CaptionEditor';
 import { TranslateDialog } from './TranslateDialog';
 import { GroupMergeDialog } from './GroupMergeDialog';
+import { JobDetailDialog } from './JobDetailDialog';
+import { OperationProgress } from './OperationProgress';
 import { outputStem, type GroupVideo } from './group-merge';
 import {
   defaultForm,
@@ -27,6 +29,7 @@ import type { Asset } from '../server/assets';
 import type { Job } from '../server/batch';
 import type { MergeRecord } from '../server/merge';
 import type { CaptionMergeRecord } from '../server/caption-merge';
+import type { Operation } from '../server/operations';
 import { api, uploadFiles } from './api';
 import { loadNameMap, mappedTitle, stemName } from './name-map';
 import { canSaveAs, fileNameFromUrl, saveAs } from './save-file';
@@ -44,12 +47,16 @@ import {
   captionProblem,
   bytes,
   formatDuration,
+  formatDurationCompact,
   totalDurationMs,
   durationTooltip,
+  efficiencyRatio,
+  formatEfficiencyRatio,
   presetImageUrls,
   videoFileName,
   srtFileName,
   createdAtLabel,
+  operationKindForBusy,
   type Model,
   type Backend,
   type SettingsTab,
@@ -88,6 +95,7 @@ export function App() {
   const [jobs, setJobs] = useState<Job[]>([]),
     [merges, setMerges] = useState<MergeRecord[]>([]),
     [captionMerges, setCaptionMerges] = useState<CaptionMergeRecord[]>([]),
+    [operations, setOperations] = useState<Operation[]>([]),
     [captionSelection, setCaptionSelection] = useState<string[]>([]),
     [mergeSelection, setMergeSelection] = useState<string[]>([]),
     [models, setModels] = useState<Model[]>([]),
@@ -113,6 +121,7 @@ export function App() {
     [studioUrl, setStudioUrl] = useState('');
   const [translateJobId, setTranslateJobId] = useState<string | null>(null),
     [translateLang, setTranslateLang] = useState<string>(defaultForm.translateLanguage);
+  const [detailJobId, setDetailJobId] = useState<string | null>(null);
   const [translateBackend, setTranslateBackend] = useState<TranslationBackend>(() => {
     try {
       const saved = localStorage.getItem('acv-translate-backend');
@@ -140,7 +149,8 @@ export function App() {
   const form = editor?.settings ?? batchSettings;
   const selected = jobs.find((job) => job.id === selectedId),
     editing = jobs.find((job) => job.id === editor?.jobId),
-    translateTarget = jobs.find((job) => job.id === translateJobId);
+    translateTarget = jobs.find((job) => job.id === translateJobId),
+    detailJob = jobs.find((job) => job.id === detailJobId);
   const parsedForm = formSchema.safeParse(form);
   const formError = parsedForm.success
     ? ''
@@ -161,6 +171,14 @@ export function App() {
   const captionError =
     captionForm && editing?.props ? captionProblem(captionForm, editing.props.durationMs) : '';
   const lock = Boolean(busy);
+  // 只认当前 busy 标签对应的操作，避免别处进行的同类操作串到弹窗。
+  const operationKind = operationKindForBusy(busy);
+  const activeOperation = operationKind
+    ? operations.find((item) => item.kind === operationKind)
+    : undefined;
+  const barProgress = Boolean(
+    busy && ['merge', 'caption-merge', 'caption-for-merge'].includes(busy),
+  );
   const editable = Boolean(editing && canEditJob(editing));
   const renderDisabled =
     lock ||
@@ -215,11 +233,19 @@ export function App() {
         setJobs(payload.jobs);
         setMerges(payload.merges ?? []);
         setCaptionMerges(payload.captionMerges ?? []);
+        setOperations(payload.operations ?? []);
         setConnected(true);
       } catch {
         setConnected(false);
       }
     };
+    // 进度变化走轻量事件，不重复解析 1MB 级的任务快照。
+    source.addEventListener('operations', (event) => {
+      try {
+        const payload = JSON.parse((event as MessageEvent).data);
+        setOperations(payload.operations ?? []);
+      } catch {}
+    });
     source.onerror = () => setConnected(false);
     const interval = setInterval(() => void refreshModels(), 5000);
     return () => {
@@ -1482,6 +1508,11 @@ export function App() {
                   )}
                 </div>
               </div>
+              <OperationProgress
+                busy={barProgress}
+                operation={activeOperation}
+                fallback="正在合并…"
+              />
               {(batchScene === 'captions' || batchScene === 'merge') && (
                 <div className="batch-bar-options">
                   {batchScene === 'merge' && (
@@ -1877,43 +1908,76 @@ export function App() {
                         >
                           {job.name}
                         </button>
+                        <button
+                          className="job-detail-button"
+                          aria-label={'查看任务配置详情 ' + job.name}
+                          title="查看任务配置详情"
+                          onClick={() => setDetailJobId(job.id)}
+                        >
+                          <svg
+                            width={14}
+                            height={14}
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            aria-hidden="true"
+                          >
+                            <circle cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="2" />
+                            <path
+                              d="M12 11v6"
+                              stroke="currentColor"
+                              strokeWidth="2"
+                              strokeLinecap="round"
+                            />
+                            <circle cx="12" cy="7.5" r="1.25" fill="currentColor" />
+                          </svg>
+                        </button>
                       </div>
                       <div className="job-details">
                         <span>{job.title || '无标题'}</span>
-                        <span>
+                        <span title={job.props ? '出片分辨率 / 帧率' : job.stage}>
                           {job.props
-                            ? job.props.width +
-                              ' × ' +
-                              job.props.height +
-                              ' / ' +
-                              job.props.fps +
-                              'fps'
-                            : (job.backendUsed ?? job.settings.modelId)}
+                            ? `${job.props.width} × ${job.props.height} / ${job.props.fps}fps`
+                            : job.stage}
                         </span>
                       </div>
-                      <div className="job-meta">
-                        <span title="任务创建时间（本地时间）">
-                          创建 <b>{createdAtLabel(job.createdAt)}</b>
+                      <div className="job-info-row job-facts">
+                        <span className="job-info-label">基础</span>
+                        <span title={'任务创建时间（本地时间）：' + createdAtLabel(job.createdAt)}>
+                          创建 <b>{createdAtLabel(job.createdAt, true)}</b>
                         </span>
                         <span title="音频时长（归一化后的音频）；效率比值 = 音频时长 / 机器耗时，RTF = 机器耗时 / 音频时长">
-                          时长 <b>{formatDuration(job.props?.durationMs)}</b>
+                          音频 <b>{formatDurationCompact(job.props?.durationMs)}</b>
                         </span>
                         <span title={job.modelUsed ? '实际使用的模型' : '提交时选择的模型'}>
                           模型 <b>{job.modelUsed ?? job.settings.modelId}</b>
                         </span>
+                      </div>
+                      <div className="job-info-row job-costs">
+                        <span className="job-info-label">耗时</span>
                         <span title={durationTooltip(job, job.transcriptionMs, '转录耗时')}>
-                          转录 <b>{formatDuration(job.transcriptionMs)}</b>
+                          转录 <b>{formatDurationCompact(job.transcriptionMs)}</b>
                         </span>
                         <span title={durationTooltip(job, job.renderMs, '渲染耗时')}>
-                          渲染 <b>{formatDuration(job.renderMs)}</b>
+                          渲染 <b>{formatDurationCompact(job.renderMs)}</b>
+                        </span>
+                        <span title={durationTooltip(job, job.translationMs, '翻译耗时')}>
+                          翻译 <b>{formatDurationCompact(job.translationMs)}</b>
                         </span>
                         <span
                           title={
-                            '转录 + 渲染的机器处理时间，不含排队和人工校对 · ' +
+                            '转录 + 渲染 + 翻译的机器处理时间，不含排队和人工校对 · ' +
                             durationTooltip(job, totalDurationMs(job), '总耗时')
                           }
                         >
-                          总耗时 <b>{formatDuration(totalDurationMs(job))}</b>
+                          总 <b>{formatDurationCompact(totalDurationMs(job))}</b>
+                          {efficiencyRatio(job.props?.durationMs, totalDurationMs(job)) !==
+                            undefined && (
+                            <em className="job-efficiency">
+                              {formatEfficiencyRatio(
+                                efficiencyRatio(job.props?.durationMs, totalDurationMs(job)),
+                              )}
+                            </em>
+                          )}
                         </span>
                       </div>
                       <div className="job-file">
@@ -1994,94 +2058,101 @@ export function App() {
                       )}
                     </div>
                     <div className="job-actions">
-                      {canEditJob(job) ? (
+                      <div className="job-action-group" role="group" aria-label="任务操作">
+                        {canEditJob(job) ? (
+                          <button
+                            disabled={lock}
+                            className="button small"
+                            onClick={() => openJob(job, job.status === 'awaiting-review')}
+                          >
+                            {job.status === 'awaiting-review' ? '校对' : '编辑'}
+                          </button>
+                        ) : (
+                          <button
+                            disabled={lock}
+                            className="button small"
+                            onClick={() => void jobAction(job, 'cancel')}
+                          >
+                            取消
+                          </button>
+                        )}
+                        {['error', 'cancelled'].includes(job.status) && (
+                          <button
+                            disabled={lock}
+                            className="button small"
+                            onClick={() => void jobAction(job, 'retry')}
+                          >
+                            重试
+                          </button>
+                        )}
+                        {job.props?.lines.length ? (
+                          <button
+                            className="button small"
+                            disabled={lock}
+                            aria-label={'翻译字幕 ' + job.name}
+                            onClick={() => setTranslateJobId(job.id)}
+                          >
+                            翻译
+                          </button>
+                        ) : null}
                         <button
                           disabled={lock}
-                          className="button small"
-                          onClick={() => openJob(job, job.status === 'awaiting-review')}
+                          className="button small danger"
+                          aria-label={'删除任务 ' + job.name}
+                          onClick={() => void deleteJob(job)}
                         >
-                          {job.status === 'awaiting-review' ? '校对' : '编辑'}
+                          删除
                         </button>
-                      ) : (
-                        <button
-                          disabled={lock}
-                          className="button small"
-                          onClick={() => void jobAction(job, 'cancel')}
-                        >
-                          取消
-                        </button>
+                      </div>
+                      {(job.output || job.srt || job.translation) && (
+                        <div className="job-download-group" role="group" aria-label="下载产物">
+                          {job.output && (
+                            <a
+                              className="button small download"
+                              href={job.output}
+                              download={videoFileName(job)}
+                              title={'下载为 ' + videoFileName(job)}
+                              onClick={(event) => {
+                                if (job.output)
+                                  void saveFile(event, job.output, videoFileName(job));
+                              }}
+                            >
+                              {job.outputStale ? '旧版 MP4' : 'MP4'}
+                            </a>
+                          )}
+                          {job.srt && (
+                            <a
+                              className="button small download"
+                              href={job.srt}
+                              download
+                              title={'下载为 ' + fileNameFromUrl(job.srt)}
+                              onClick={(event) => {
+                                if (job.srt)
+                                  void saveFile(event, job.srt, fileNameFromUrl(job.srt));
+                              }}
+                            >
+                              SRT
+                            </a>
+                          )}
+                          {job.translation && (
+                            <a
+                              className="button small download"
+                              href={job.translation.url}
+                              download
+                              title={'下载' + translationLanguageLabel(job.translation.language) + '字幕'}
+                              onClick={(event) =>
+                                void saveFile(
+                                  event,
+                                  job.translation!.url,
+                                  fileNameFromUrl(job.translation!.url),
+                                )
+                              }
+                            >
+                              SRT({job.translation.language})
+                            </a>
+                          )}
+                        </div>
                       )}
-                      {['error', 'cancelled'].includes(job.status) && (
-                        <button
-                          disabled={lock}
-                          className="button small"
-                          onClick={() => void jobAction(job, 'retry')}
-                        >
-                          重试
-                        </button>
-                      )}
-                      {job.output && (
-                        <a
-                          className="button small"
-                          href={job.output}
-                          download={videoFileName(job)}
-                          title={'下载为 ' + videoFileName(job)}
-                          onClick={(event) => {
-                            if (job.output)
-                              void saveFile(event, job.output, videoFileName(job));
-                          }}
-                        >
-                          {job.outputStale ? '旧版 MP4' : 'MP4'}
-                        </a>
-                      )}
-                      {job.props?.lines.length ? (
-                        <button
-                          className="text-button"
-                          disabled={lock}
-                          aria-label={'翻译字幕 ' + job.name}
-                          onClick={() => setTranslateJobId(job.id)}
-                        >
-                          翻译
-                        </button>
-                      ) : null}
-                      {job.srt && (
-                        <a
-                          className="text-button"
-                          href={job.srt}
-                          download
-                          onClick={(event) => {
-                            if (job.srt)
-                              void saveFile(event, job.srt, fileNameFromUrl(job.srt));
-                          }}
-                        >
-                          SRT
-                        </a>
-                      )}
-                      {job.translation && (
-                        <a
-                          className="text-button"
-                          href={job.translation.url}
-                          download
-                          title={'下载' + translationLanguageLabel(job.translation.language) + '字幕'}
-                          onClick={(event) =>
-                            void saveFile(
-                              event,
-                              job.translation!.url,
-                              fileNameFromUrl(job.translation!.url),
-                            )
-                          }
-                        >
-                          SRT({job.translation.language})
-                        </a>
-                      )}
-                      <button
-                        disabled={lock}
-                        className="text-button danger"
-                        aria-label={'删除任务 ' + job.name}
-                        onClick={() => void deleteJob(job)}
-                      >
-                        删除
-                      </button>
                     </div>
                   </article>
                 ))
@@ -2130,6 +2201,7 @@ export function App() {
             (notice.error ? ' error' : '') +
             (captionDialogOpen ||
             translateTarget ||
+            detailJob ||
             batchTranslateOpen ||
             groupMergeOpen ||
             captionGroupMergeOpen
@@ -2165,6 +2237,7 @@ export function App() {
           hasOriginal={Boolean(editing.sourceCaptions)}
         />
       )}
+      {detailJob && <JobDetailDialog job={detailJob} onClose={() => setDetailJobId(null)} />}
       {(translateTarget || batchTranslateOpen) && (
         <TranslateDialog
           name={translateTarget?.name ?? ''}
@@ -2180,6 +2253,7 @@ export function App() {
           onBackend={selectTranslationBackend}
           backends={translateBackends}
           busy={lock}
+          operation={activeOperation}
           error={notice?.error ? notice.text : ''}
           onSubmit={() =>
             void (batchTranslateOpen ? translateSelectedJobs() : translateJob(translateTarget!))
@@ -2194,6 +2268,7 @@ export function App() {
         <GroupMergeDialog
           videos={groupVideos}
           busy={lock}
+          operation={activeOperation}
           error={notice?.error ? notice.text : ''}
           onSubmit={(groups) => void createGroupMerges(groups)}
           onClose={() => setGroupMergeOpen(false)}
@@ -2204,6 +2279,7 @@ export function App() {
           mode="caption"
           videos={groupCaptions}
           busy={lock}
+          operation={activeOperation}
           error={notice?.error ? notice.text : ''}
           onSubmit={(groups) => void createCaptionGroupMerges(groups)}
           onClose={() => setCaptionGroupMergeOpen(false)}
