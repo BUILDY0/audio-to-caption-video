@@ -32,6 +32,9 @@ export const jobLabels: Record<Job['status'], string> = {
 export const isRunning = (job: Job) =>
   ['pending', 'normalizing', 'transcribing', 'render-pending', 'rendering'].includes(job.status);
 export const canEditJob = (job: Job) => !isRunning(job);
+/** 转录完成前可调整「需校对」，与 server/batch.ts setReview 的状态白名单一致。 */
+export const canSetReview = (job: Job) =>
+  ['pending', 'normalizing', 'transcribing'].includes(job.status);
 export function matchesJobFilter(job: Job, filter: JobFilter) {
   if (filter === 'all') return true;
   if (filter === 'active') return isRunning(job);

@@ -96,7 +96,7 @@ describe('批量队列状态机（注入模拟外部引擎）', () => {
     expect(jobs[0].stem).not.toBe(jobs[1].stem);
   });
 });
-describe('转录中调整是否等待校对', () => {
+describe('转录完成前调整是否等待校对', () => {
   const gated = () => {
     let release = () => {};
     const gate = new Promise<void>((resolve) => {
@@ -144,6 +144,30 @@ describe('转录中调整是否等待校对', () => {
     expect(job.props?.lines[0].text).toBe('original');
     queue.approve(job.id, job.props!.lines);
     await until(() => job.status === 'done');
+  });
+  it('排队中/处理音频阶段也能调整，转录完成后按新值停在待校对', async () => {
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const queue = createQueue({
+      normalizeAudio: async () => {
+        await gate;
+        return { path: 'normalized.wav', durationMs: 1000 };
+      },
+    });
+    const [first, second] = queue.submit({
+      files: [{ assetId: 'a' }, { assetId: 'b' }],
+      settings: { ...defaultForm, review: false },
+    });
+    await until(() => first.status === 'normalizing');
+    expect(second.status).toBe('pending');
+    queue.setReview(first.id, true);
+    queue.setReview(second.id, true);
+    expect(first.settings.review).toBe(true);
+    expect(second.settings.review).toBe(true);
+    release();
+    await until(() => first.status === 'awaiting-review' && second.status === 'awaiting-review');
   });
   it('转录完成后拒绝调整，且不改动任务', async () => {
     const queue = createQueue();

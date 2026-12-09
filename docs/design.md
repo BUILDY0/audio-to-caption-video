@@ -36,7 +36,7 @@ pending → normalizing → transcribing → awaiting-review → render-pending 
 
 新批次和单任务草稿独立；未保存切换前确认。保存与渲染分离，模型/语言/后端/起点改变需要重新转录；处理中禁止编辑。输出用唯一文件名，旧片不覆盖。工作台载入当前预览，内部修改不自动写回队列。
 
-新批次的「转录后先校对」写入 `settings.review`；任务处于「转录中」时，任务行额外显示「需校对」开关，通过 `/api/jobs/:id/review` 修改同一字段，转录执行写入 `props` 后才读取它决定是否停在 `awaiting-review`。该接口只接受转录完成前（`pending` / `normalizing` / `transcribing`）的任务，避免对已完成字幕或渲染阶段产生副作用。
+新批次的「转录后先校对」写入 `settings.review`；任务处于转录完成前（`pending` / `normalizing` / `transcribing`）时都可以操作任务行的「需校对」开关，通过 `/api/jobs/:id/review` 修改同一字段，转录执行写入 `props` 后才读取它决定是否停在 `awaiting-review`。前端 `canSetReview()` 与服务端 `setReview()` 使用同一状态白名单；转录完成后（含校对与渲染阶段）开关与接口都不可用，避免对已完成字幕产生副作用。
 
 任务行「删除」在 GUI 二次确认后调用 `/api/jobs/:id/delete`；`BatchQueue.remove()` 先 abort 进行中的计算，再从 `jobs` 移除并 `emitChange()` 落盘，`running` / `active` / `controllers` 交由 `pump()` 的 `finally` 清理。孤立 `execute` 只会 `update` 游离对象，不会再写回队列；产生的成片/SRT/上传音频由 `scripts/cleanup.mjs` 按剩余任务引用回收，不即时删盘。
 

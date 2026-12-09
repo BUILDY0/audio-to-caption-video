@@ -29,6 +29,7 @@ import {
   jobLabels,
   isRunning,
   canEditJob,
+  canSetReview,
   matchesJobFilter,
   draftSignature,
   hasAsrChanges,
@@ -1203,7 +1204,7 @@ export function App() {
                           <small>{job.progress}%</small>
                         </div>
                       )}
-                      {job.status === 'transcribing' && (
+                      {canSetReview(job) && (
                         <label className="job-review" title="转录完成后是否等待人工校对">
                           <input
                             type="checkbox"

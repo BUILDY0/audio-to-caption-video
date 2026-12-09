@@ -6,6 +6,7 @@ import { ROOT } from '../server/paths';
 import type { Job } from '../server/batch';
 import {
   isRunning,
+  canSetReview,
   matchesJobFilter,
   hasAsrChanges,
   backendModel,
@@ -60,6 +61,25 @@ describe('本地GUI模式与动作', () => {
     expect(isRunning(job('rendering'))).toBe(true);
     expect(matchesJobFilter(job('ready'), 'review')).toBe(true);
     expect(matchesJobFilter(job('cancelled'), 'error')).toBe(true);
+  });
+  it('转录完成前的每个状态都可操作需校对开关', () => {
+    const statuses: Job['status'][] = [
+      'pending',
+      'normalizing',
+      'transcribing',
+      'ready',
+      'awaiting-review',
+      'render-pending',
+      'rendering',
+      'done',
+      'error',
+      'cancelled',
+    ];
+    expect(statuses.filter((status) => canSetReview(job(status)))).toEqual([
+      'pending',
+      'normalizing',
+      'transcribing',
+    ]);
   });
   it('仅改画面/上下文不触发ASR，恢复原参数不被旧needsTranscription误阻止', () => {
     const source = {
