@@ -1,23 +1,40 @@
 import { spawn } from 'node:child_process';
 import path from 'node:path';
-import { ROOT } from './paths';
+import { ROOT, API_ORIGIN } from './paths';
 // Runs after the API has released port 3001: cleanup.mjs refuses --apply while it is up.
-export function runCleanupOnExit() {
+export function runCleanupOnExit({ detached = false }: { detached?: boolean } = {}) {
   return new Promise<void>((resolve) => {
     const child = spawn(process.execPath, [path.join(ROOT, 'scripts/cleanup.mjs'), '--apply'], {
       cwd: ROOT,
-      stdio: 'inherit',
+      stdio: detached ? 'ignore' : 'inherit',
       windowsHide: true,
+      detached,
     });
     child.on('error', (err) => {
       console.error('退出清理失败: ' + err.message);
       resolve();
     });
+    if (detached) {
+      // DETACHED_PROCESS on Windows keeps the cleaner alive when its console is closed.
+      child.unref();
+      resolve();
+      return;
+    }
     child.on('exit', (code) => {
       if (code) console.error('退出清理未完成，退出码 ' + code);
       resolve();
     });
   });
+}
+// Hard-killing the terminal gives no chance to clean up; make up for it on the next startup.
+export async function runStartupCleanup() {
+  try {
+    const response = await fetch(`${API_ORIGIN}/api/health`, {
+      signal: AbortSignal.timeout(600),
+    });
+    if (response.ok) return;
+  } catch {}
+  await runCleanupOnExit();
 }
 export function runProcess(
   command: string,

@@ -23,7 +23,7 @@ npm run check
 npm run dev
 ```
 
-打开 \*\*<http://localhost:5173\*\*。npm> start 与 npm run dev 等价，同时启动 GUI 和 API；Ctrl+C 停止服务，服务退出后会自动清理未被任务引用的临时文件。修改 web/、src/ 文件热更新；修改 server/ 后重启 npm run dev。
+打开 \*\*<http://localhost:5173\*\*。npm> start 与 npm run dev 等价，同时启动 GUI 和 API；Ctrl+C 停止服务，服务退出后会自动清理未被任务引用的临时文件；下次启动时会先补做上一次硬关闭遗留的清理。修改 web/、src/ 文件热更新；修改 server/ 后重启 npm run dev。
 
 > 初次GUI启动 **不需要模型、Python、CUDA、系统 ffmpeg 或 C++ 编译器**。模型未下载时界面提示下载，不影响开发预览。锁文件使用公共 npm 源，无内网依赖。
 
@@ -107,6 +107,8 @@ npm run server
 提交范围：源码、维护中的测试/脚本、当前文档、lockfile、公开且有许可证的字体。**忽略不等于删除**，本地个人资料/历史任务/成片仍保留。
 
 清理本地数据：`npm run dev` / `npm run server` 退出时（Ctrl+C、SIGTERM 或子进程退出）会自动执行 `node scripts/cleanup.mjs --apply`。脚本先精简 `.data/jobs.json`：删除全部失败/取消的任务、创建时间超过一天的待校对任务，再按创建时间只保留最新 50 条；随后删除 `.data/uploads/` 与 `out/` 中未被剩余任务及 `.data/merges.json` 合并记录引用的文件，并同步精简 `.data/assets.json`；不带 `--all`，剩余任务仍引用的素材和成片（含合并成片）不会被删。手动清理（先停止服务）：`npm run clean` 默认只预览，追加 `-- --apply` 才删除；`npm run clean:jobs -- --apply` 只精简任务数据，`npm run clean:uploads -- --apply` 只清上传文件并同步精简 `.data/assets.json`，`npm run clean:outputs -- --apply` 只清 `out/`。默认保留 `jobs.json` 仍引用的音频、图片与成片，需要彻底清空时追加 `-- --all`（相关任务的下载/重试会失效）。**`.data/presets/` 的预设素材副本永远不清理**，删除预设图片请在 GUI 覆盖预设。
+
+关闭控制台窗口或按 Ctrl+Break（`SIGHUP` / `SIGBREAK`）也会触发清理，且清理进程脱离控制台运行以免被一起终止；Windows 只给关窗口约 5 秒清理时间，不能保证每次完成。直接关闭 IDE、kill 终端进程或 kill 进程树属于强制终止，没有任何退出回调可用，只能靠下次启动服务时（3001 未监听时）自动补做一次 `--apply`。
 
 模型缓存默认在项目内 **.cache/audio-caption-tool/**（ggml、CT2 模型与 whisper.cpp 引擎），Hugging Face 下载缓存在 **.cache/huggingface/**；两者都被 `.gitignore` 的 `/.cache/` 规则排除，不进 Git，也不占用 C 盘；新机器重新下载即可。不要把旧机器 .data/、.workbuddy/ 或个人音频复制进提交；预设图片副本在 `.data/` 内，同样只属于本机。
 

@@ -19,7 +19,7 @@ import { videoPropsSchema, formSchema } from '../src/schema';
 import { getWhisperExecutablePath } from './asr/whisper-cpp';
 import { WHISPER_HOME } from './paths';
 import { WHISPER_VERSION } from './asr/whisper-cpp';
-import { runCleanupOnExit } from './process';
+import { runCleanupOnExit, runStartupCleanup } from './process';
 const idSchema = z.object({ id: z.string().min(1).max(100) });
 const batchSchema = z.object({
   files: z
@@ -236,10 +236,12 @@ export async function buildApp() {
   return app;
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  // The start wrapper already cleaned up before spawning us.
+  if (!process.env.ACV_START_WRAPPER) await runStartupCleanup();
   const app = await buildApp();
   await app.listen({ port: 3001, host: '127.0.0.1' });
   let stopping = false;
-  const stop = async () => {
+  const stop = async (detached = false) => {
     if (stopping) return;
     stopping = true;
     for (const job of batchQueue.jobs)
@@ -247,9 +249,12 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
         batchQueue.cancel(job.id);
     await app.close();
     // scripts/start.ts cleans up itself once all of its children have exited.
-    if (!process.env.ACV_START_WRAPPER) await runCleanupOnExit();
+    if (!process.env.ACV_START_WRAPPER) await runCleanupOnExit({ detached });
     process.exit(0);
   };
-  process.on('SIGTERM', stop);
-  process.on('SIGINT', stop);
+  process.on('SIGTERM', () => stop());
+  process.on('SIGINT', () => stop());
+  // Closing the console window / Ctrl+Break: the cleaner must outlive the console.
+  process.on('SIGHUP', () => stop(true));
+  process.on('SIGBREAK', () => stop(true));
 }

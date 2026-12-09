@@ -1,9 +1,10 @@
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import { runCleanupOnExit } from '../server/process';
+import { runCleanupOnExit, runStartupCleanup } from '../server/process';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const node = process.execPath;
+await runStartupCleanup();
 const children = [
   spawn(node, ['--import', 'tsx', path.join(root, 'server/index.ts')], {
     cwd: root,
@@ -23,12 +24,17 @@ const exits = children.map(
     }),
 );
 let stopping = false;
-const stop = () => {
+const stop = (detached = false) => {
   if (stopping) return;
   stopping = true;
   for (const child of children) child.kill();
   // cleanup.mjs --apply refuses to run while the API is still listening.
-  void Promise.all(exits).then(runCleanupOnExit);
+  void Promise.all(exits)
+    .then(() => runCleanupOnExit({ detached }))
+    .then(() => {
+      // The console is gone; don't wait for Windows' forced SIGHUP termination.
+      if (detached) process.exit(0);
+    });
 };
 for (const child of children) {
   child.on('error', (e) => {
@@ -43,6 +49,9 @@ for (const child of children) {
     }
   });
 }
-process.on('SIGINT', stop);
-process.on('SIGTERM', stop);
+process.on('SIGINT', () => stop());
+process.on('SIGTERM', () => stop());
+// Closing the console window / Ctrl+Break: the cleaner must outlive the console.
+process.on('SIGHUP', () => stop(true));
+process.on('SIGBREAK', () => stop(true));
 console.log('\n音频字幕视频 · 开发GUI http://localhost:5173 / API http://localhost:3001\n');
