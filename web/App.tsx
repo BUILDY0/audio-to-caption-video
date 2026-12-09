@@ -1365,10 +1365,10 @@ export function App() {
                       </button>
                       <button
                         className="button small"
-                        disabled={lock || !jobs.length}
-                        onClick={() => setBatchSelection(jobs.map((job) => job.id))}
+                        disabled={lock || !connected || !batchSelection.length}
+                        onClick={() => void batchJobAction('start', false)}
                       >
-                        选中所有任务
+                        开始选中任务
                       </button>
                       <button
                         className="button small danger"
@@ -1487,7 +1487,7 @@ export function App() {
               )}
               {batchScene === 'schedule' && batchSelection.length > 0 && (
                 <div className="batch-selection">
-                  已选中 {batchSelection.length} 个任务，可用「取消选中任务」「删除选中任务」批量处理。
+                  已选中 {batchSelection.length} 个任务，可用「开始选中任务」「取消选中任务」「删除选中任务」批量处理。
                 </div>
               )}
               {batchScene === 'translate' && selectedBatchJobs.length > 0 && (
