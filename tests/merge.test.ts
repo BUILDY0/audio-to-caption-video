@@ -14,6 +14,7 @@ import {
   MergeManager,
   concatList,
   outputFilename,
+  parseProbeJson,
   streamSignature,
   type ProbeResult,
 } from '../server/merge';
@@ -48,7 +49,7 @@ const job = (id: string, output?: string): Job => ({
 });
 const jobs = [job('a', '/outputs/a.mp4'), job('b', '/outputs/b.mp4'), job('c', '/outputs/c.mp4')];
 
-function harness(signatures: Record<string, ProbeResult>) {
+function harness(signatures: Record<string, ProbeResult>, truncateProbe = false) {
   const calls: { command: string; args: string[] }[] = [];
   const removed: string[] = [];
   const saved: string[] = [];
@@ -61,7 +62,8 @@ function harness(signatures: Record<string, ProbeResult>) {
       if (command !== 'ffprobe.exe') return '';
       const info = signatures[path.basename(args[args.length - 1])];
       if (!info) throw new Error('未预期的探测文件');
-      return JSON.stringify(info);
+      const json = JSON.stringify(info, null, 4);
+      return truncateProbe ? json.slice(0, -2) : json;
     }) as typeof runProcessType,
     stat: (async () => ({ size: 2048 })) as unknown as typeof statType,
     readFile: (async () => {
@@ -124,6 +126,22 @@ describe('视频合并顺序与参数', () => {
     await expect(h.manager.create(['a', 'b'], [job('a', '/outputs/a.mp4'), job('b')])).rejects.toThrow(
       '还没有成片',
     );
+  });
+
+  it('ffprobe 输出缺少顶层闭合括号时仍能合并', async () => {
+    const h = harness({ 'a.mp4': probe('10'), 'b.mp4': probe('20') }, true);
+    const record = await h.manager.create(['a', 'b'], jobs);
+    expect(record.durationMs).toBe(30000);
+    expect(ffmpegCall(h)).toBeDefined();
+  });
+
+  it('只补全缺失的容器闭合符，不掩盖其他 JSON 错误', () => {
+    const info = probe('10');
+    const pretty = JSON.stringify(info, null, 4);
+    expect(parseProbeJson(pretty)).toEqual(info);
+    expect(parseProbeJson(pretty.slice(0, -2))).toEqual(info);
+    expect(() => parseProbeJson('{"format": {"duration": "1')).toThrow();
+    expect(() => parseProbeJson('{"streams": []} trailing')).toThrow();
   });
 
   it('concat 列表转义单引号与 Windows 路径', () => {

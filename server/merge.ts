@@ -91,6 +91,32 @@ export function streamSignature(info: ProbeResult) {
     audio: [audio.codec_name, audio.sample_rate, audio.channels],
   });
 }
+/**
+ * Remotion's bundled ffprobe (Windows, n7.1) exits 0 but drops the final `}` of
+ * its `-of json` output, so close any unterminated containers before parsing.
+ */
+export function parseProbeJson(text: string): ProbeResult {
+  try {
+    return JSON.parse(text) as ProbeResult;
+  } catch (e) {
+    const stack: string[] = [];
+    let inString = false;
+    let escaped = false;
+    for (const ch of text) {
+      if (inString) {
+        if (escaped) escaped = false;
+        else if (ch === '\\') escaped = true;
+        else if (ch === '"') inString = false;
+      } else if (ch === '"') inString = true;
+      else if (ch === '{' || ch === '[') stack.push(ch);
+      else if (ch === '}' || ch === ']') stack.pop();
+    }
+    // A string cut in half cannot be repaired without guessing its value.
+    if (inString || !stack.length) throw e;
+    const closers = stack.reverse().map((open) => (open === '{' ? '}' : ']'));
+    return JSON.parse(text + closers.join('')) as ProbeResult;
+  }
+}
 function timestamp() {
   const date = new Date();
   const pad = (n: number) => String(n).padStart(2, '0');
@@ -159,7 +185,7 @@ export class MergeManager extends EventEmitter {
       ],
       {},
     );
-    return JSON.parse(text) as ProbeResult;
+    return parseProbeJson(text);
   }
   /** ids are the play order; the result is a new file, existing clips are never overwritten. */
   async create(ids: string[], jobs: Job[]) {
