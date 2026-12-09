@@ -5,10 +5,16 @@ const root = path.resolve(import.meta.dirname, '..');
 const DATA = path.join(root, '.data');
 const jobsFile = path.join(DATA, 'jobs.json');
 const mergesFile = path.join(DATA, 'merges.json');
+const captionMergesFile = path.join(DATA, 'caption-merges.json');
 const uploads = path.join(DATA, 'uploads');
 const out = path.join(root, 'out');
 const DAY_MS = 24 * 3600 * 1000;
-const MAX_JOBS = 50;
+const MAX_JOBS = 100;
+// 译文 SRT 形如 <stem>.<语言简写>.<后端>.srt；只有 job.translation.url 仍被引用时会保留。
+const TRANSLATED_SRT = /\.[a-z]{2}\.(?:deepl|local-llm)\.srt$/;
+// Keep in sync with CAPTION_MERGE_NAME in server/caption-merge.ts.
+const CAPTION_MERGE_NAME =
+  /^[^/\\\x00-\x1f]*-captions-\d{8}-\d{6}(?:\.[a-z]{2}\.(?:deepl|local-llm))?\.srt$/;
 const args = new Set(process.argv.slice(2));
 const allowed = ['--jobs', '--uploads', '--outputs', '--apply', '--all'];
 const usage = () =>
@@ -16,8 +22,8 @@ const usage = () =>
     [
       '用法: node scripts/cleanup.mjs [--jobs] [--uploads] [--outputs] [--apply] [--all]',
       '  默认按顺序预览任务数据、上传素材和产物；--apply 才真正删除。',
-      '  先清理 jobs.json：删除失败/取消的任务、创建时间超过一天的待校对任务，再只保留最新 50 条。',
-      '  随后清理上传素材和成片，默认保留剩余任务与合并记录引用的文件；--all 连这些一起删除。',
+      '  先清理 jobs.json：删除失败/取消的任务、创建时间超过一天的待校对任务，再只保留最新 100 条。',
+      '  随后清理上传素材和成片，默认保留剩余任务、合并成片与合并字幕记录引用的文件（含每个任务最新关联的译文字幕）；--all 连这些一起删除。',
       '  .data/presets/（预设图片副本）永不清理；执行前请停止 npm run dev / npm run server。',
     ].join('\n'),
   );
@@ -49,6 +55,7 @@ async function readJson(file) {
 }
 let jobs = (await readJson(jobsFile)) ?? [];
 const merges = (await readJson(mergesFile)) ?? [];
+const captionMerges = (await readJson(captionMergesFile)) ?? [];
 const assetIndex = (await readJson(path.join(DATA, 'assets.json'))) ?? [];
 const mediaName = (url) => {
   if (typeof url !== 'string' || !url.includes('/media/')) return '';
@@ -164,11 +171,7 @@ if (!all && targets.some((target) => target === 'uploads' || target === 'outputs
       const name = mediaName(url);
       if (/^[\w.-]+$/.test(name)) protectedUploads.add(name);
     }
-    for (const url of [
-      job.output,
-      job.srt,
-      ...(Array.isArray(job.translations) ? job.translations.map((entry) => entry?.url) : []),
-    ]) {
+    for (const url of [job.output, job.srt, job.translation?.url]) {
       if (typeof url !== 'string') continue;
       try {
         const name = decodeURIComponent(url.split('/').pop() ?? '');
@@ -185,12 +188,23 @@ if (!all && targets.some((target) => target === 'uploads' || target === 'outputs
         protectedOutputs.add(name);
     } catch {}
   }
+  for (const record of captionMerges) {
+    for (const url of [record?.output, record?.translation?.url]) {
+      if (typeof url !== 'string') continue;
+      try {
+        const name = decodeURIComponent(url.split('/').pop() ?? '');
+        if (CAPTION_MERGE_NAME.test(name) && !name.includes('..')) protectedOutputs.add(name);
+      } catch {}
+    }
+  }
 }
 for (const target of targets.filter((target) => target !== 'jobs')) {
   const dir = target === 'uploads' ? uploads : out;
   const keep = target === 'uploads' ? protectedUploads : protectedOutputs;
   const candidates = (await filesIn(dir)).filter((file) => !keep.has(file.name));
   const total = candidates.reduce((sum, file) => sum + file.bytes, 0);
+  const detached =
+    target === 'outputs' && !all ? candidates.filter((file) => TRANSLATED_SRT.test(file.name)) : [];
   console.log(
     (apply ? '清理' : '预览') +
       ' ' +
@@ -199,6 +213,7 @@ for (const target of targets.filter((target) => target !== 'jobs')) {
       candidates.length +
       ' 个文件 / ' +
       size(total) +
+      (detached.length ? '（含 ' + detached.length + ' 个脱离关联的翻译字幕）' : '') +
       (all ? '' : '（已保留 jobs.json / merges.json 引用的文件）'),
   );
   for (const file of candidates.slice(0, 8)) console.log('  ' + file.name);
