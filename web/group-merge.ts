@@ -18,6 +18,15 @@ export type GroupPlan = {
   oversized: number;
   error: string;
 };
+/** 当前资源池的一行：文件名 + 当前正则/token 的实时匹配结果，方便边对照边写正则。 */
+export type PoolItem = {
+  video: GroupVideo;
+  index: number;
+  /** 当前正则匹配到的分组 key；undefined 表示该视频会被舍弃。 */
+  key?: string;
+  /** 命中的排序 token（按数组索引最先命中）。 */
+  token?: string;
+};
 /** 多个 token 用英文逗号分隔；留空表示默认顺序。 */
 export function parseTokens(text: string) {
   return text
@@ -74,6 +83,25 @@ export function mergeTimestamp(date = new Date()) {
 }
 export function mergeProductName(stem: string, time: string) {
   return `${stem}-merge-${time}.mp4`;
+}
+/** 弹窗里的「当前资源池」逐行展示数据；正则无效时只展示文件名，由 plan.error 报错误。 */
+export function resourcePool(videos: GroupVideo[], pattern: string, tokenText: string): PoolItem[] {
+  let regex: RegExp | undefined;
+  if (pattern.trim()) {
+    try {
+      regex = new RegExp(pattern);
+    } catch {}
+  }
+  const tokens = parseTokens(tokenText);
+  return videos.map((video, index) => {
+    const rank = tokenIndex(video.name, tokens);
+    return {
+      video,
+      index,
+      ...(regex ? { key: groupKey(video.name, regex) } : {}),
+      ...(rank >= 0 ? { token: tokens[rank] } : {}),
+    };
+  });
 }
 export function planGroupMerges(
   videos: GroupVideo[],

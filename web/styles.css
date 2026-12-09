@@ -1027,9 +1027,76 @@ a.job-file-name:hover {
   margin: 0 0 12px;
   line-height: 1.6;
 }
+.group-merge-pool {
+  margin: 0 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+.group-merge-pool-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  padding: 7px 10px;
+  background: #f5f8fc;
+  border-bottom: 1px solid var(--border);
+  font-size: 11px;
+}
+.group-merge-pool-head strong {
+  font-size: 12px;
+  color: #273e5a;
+}
+.group-merge-pool-head .text-button {
+  margin-left: auto;
+}
+.group-merge-pool-list {
+  list-style: none;
+  margin: 0;
+  padding: 6px 10px;
+  max-height: 150px;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11px;
+}
+.group-merge-pool-list li {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.group-merge-pool-name {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+.group-merge-pool-key,
+.group-merge-pool-token {
+  flex: none;
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 1px 5px;
+  border-radius: 3px;
+}
+.group-merge-pool-key {
+  color: #315c9b;
+  background: #eaf1fb;
+}
+.group-merge-pool-key.discarded {
+  color: #8c3933;
+  background: #fff1ef;
+}
+.group-merge-pool-token {
+  color: #8a6e3c;
+  background: #fbf4e5;
+}
 .group-merge-table-wrap {
   overflow: auto;
-  max-height: 46dvh;
+  max-height: 36dvh;
   border: 1px solid var(--border);
   border-radius: 4px;
 }
@@ -1580,8 +1647,11 @@ progress::-moz-progress-bar {
   .group-merge-dialog .field-grid {
     grid-template-columns: 1fr;
   }
+  .group-merge-pool-list {
+    max-height: 110px;
+  }
   .group-merge-table-wrap {
-    max-height: 36dvh;
+    max-height: 28dvh;
   }
   .merge-item-name {
     max-width: 150px;

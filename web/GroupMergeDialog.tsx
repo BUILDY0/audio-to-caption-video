@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { mergeTimestamp, planGroupMerges, type GroupVideo } from './group-merge';
+import { mergeTimestamp, planGroupMerges, resourcePool, type GroupVideo } from './group-merge';
 type Props = {
   videos: GroupVideo[];
   busy: boolean;
@@ -10,6 +10,7 @@ type Props = {
 export function GroupMergeDialog({ videos, busy, error, onSubmit, onClose }: Props) {
   const [pattern, setPattern] = useState(''),
     [tokenText, setTokenText] = useState(''),
+    [copyStatus, setCopyStatus] = useState(''),
     // 弹窗期间固定预览时间，避免队列 SSE 推送让表格里的产物名跳动。
     [time] = useState(mergeTimestamp);
   const dialog = useRef<HTMLElement>(null);
@@ -56,7 +57,34 @@ export function GroupMergeDialog({ videos, busy, error, onSubmit, onClose }: Pro
     () => planGroupMerges(videos, pattern, tokenText, time),
     [videos, pattern, tokenText, time],
   );
+  const pool = useMemo(
+    () => resourcePool(videos, pattern, tokenText),
+    [videos, pattern, tokenText],
+  );
+  const regexActive = Boolean(pattern.trim()) && !plan.error;
   const blocked = plan.oversized > 0;
+  async function copyNames() {
+    const text = pool.map((item) => item.video.name).join('\n');
+    let ok = false;
+    try {
+      await navigator.clipboard.writeText(text);
+      ok = true;
+    } catch {
+      // 内置浏览器或后台标签页可能拒绝剪贴板权限，退回可选的选中复制。
+      const area = document.createElement('textarea');
+      area.value = text;
+      area.style.position = 'fixed';
+      area.style.opacity = '0';
+      document.body.append(area);
+      area.select();
+      try {
+        ok = document.execCommand('copy');
+      } catch {}
+      area.remove();
+    }
+    setCopyStatus(ok ? 'copied' : 'failed');
+    window.setTimeout(() => setCopyStatus(''), 2000);
+  }
   return (
     <div
       className="modal-overlay translate-overlay"
@@ -102,6 +130,50 @@ export function GroupMergeDialog({ videos, busy, error, onSubmit, onClose }: Pro
             逐个视频文件名跑正则：有捕获组时取索引 1 的串作分组 key，否则取索引 0；同 key 分在一组，未匹配到的视频舍弃。排序
             token 按数组索引决定组内顺序，命中优先于未命中，都没命中保持默认顺序；产物以组内排序第一的文件名生成，文件名中的时间以实际创建时为准。
           </p>
+          <div className="group-merge-pool">
+            <div className="group-merge-pool-head">
+              <strong>当前资源池</strong>
+              <span className="muted">
+                已勾选 {videos.length} 个视频 · 正则与 token 都作用于下列文件名
+              </span>
+              <button
+                className="text-button"
+                disabled={busy || !pool.length}
+                onClick={() => void copyNames()}
+              >
+                {copyStatus === 'copied'
+                  ? '已复制'
+                  : copyStatus === 'failed'
+                    ? '复制失败，请手动选中'
+                    : '复制文件名'}
+              </button>
+            </div>
+            <ol className="group-merge-pool-list" aria-label="当前选中资源池">
+              {pool.map((item) => (
+                <li key={item.video.id}>
+                  <span className="merge-order">{item.index + 1}</span>
+                  <span className="group-merge-pool-name" title={item.video.name}>
+                    {item.video.name}
+                  </span>
+                  {regexActive && (
+                    <span
+                      className={
+                        'group-merge-pool-key' + (item.key === undefined ? ' discarded' : '')
+                      }
+                      title="当前正则匹配到的分组 key"
+                    >
+                      {item.key ?? '未匹配 · 舍弃'}
+                    </span>
+                  )}
+                  {item.token && (
+                    <span className="group-merge-pool-token" title="命中的排序 token">
+                      {item.token}
+                    </span>
+                  )}
+                </li>
+              ))}
+            </ol>
+          </div>
           {(plan.error || error || blocked) && (
             <div className="inline-error" role="alert">
               {plan.error ||

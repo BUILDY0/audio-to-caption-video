@@ -5,6 +5,7 @@ import {
   outputStem,
   parseTokens,
   planGroupMerges,
+  resourcePool,
   sortByTokens,
   tokenIndex,
   type GroupVideo,
@@ -47,6 +48,24 @@ describe('排序 token', () => {
     ]);
     expect(sortByTokens(items, [], (name) => name)).toEqual(items);
     expect(sortByTokens(items, ['zzz'], (name) => name)).toEqual(items);
+  });
+});
+describe('当前资源池展示', () => {
+  it('按勾选顺序列出文件名，并实时标注分组 key 与命中 token', () => {
+    const pool = resourcePool(videos, 'Lesson(\\d+)', 'recap, intro');
+    expect(pool.map((item) => [item.index + 1, item.video.name])).toEqual(
+      videos.map((video, index) => [index + 1, video.name]),
+    );
+    expect(pool.map((item) => item.key)).toEqual(['1', '1', '2', '2', undefined]);
+    expect(pool.map((item) => item.token)).toEqual([
+      'intro',
+      'recap',
+      'intro',
+      'recap',
+      undefined,
+    ]);
+    expect(resourcePool(videos, '', '')[0].key).toBeUndefined();
+    expect(resourcePool(videos, '(', 'recap')[0].key).toBeUndefined();
   });
 });
 describe('分组合并计划', () => {
