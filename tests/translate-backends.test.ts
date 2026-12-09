@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { getTranslator, probeTranslators, translators } from '../server/translate';
+import { DEEPL_USAGE_ENDPOINT, probeDeepLUsage } from '../server/translate-deepl';
 import {
   buildLocalLlmMessages,
   localLlmConfig,
@@ -78,6 +79,62 @@ describe('local LLM prompts and payloads', () => {
     const config = localLlmConfig();
     expect(config.url).toContain('127.0.0.1:11434');
     expect(config.model).toBe('qwen3:4b-instruct-2507-q4_K_M');
+  });
+});
+
+describe('DeepL usage probe', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    delete process.env.ACV_DEEPL_API_KEY;
+  });
+  const reply = (payload: unknown, ok = true) => ({
+    ok,
+    status: ok ? 200 : 403,
+    json: async () => payload,
+  });
+
+  it('reads the current billing period and treats the no-limit sentinel as null', async () => {
+    process.env.ACV_DEEPL_API_KEY = 'test:fx';
+    const fetchMock = vi.fn(async () => reply({ character_count: 180118, character_limit: 1250000 }));
+    vi.stubGlobal('fetch', fetchMock);
+    expect(await probeDeepLUsage()).toEqual({ used: 180118, limit: 1250000 });
+    expect(fetchMock).toHaveBeenCalledWith(
+      DEEPL_USAGE_ENDPOINT,
+      expect.objectContaining({ headers: { Authorization: 'DeepL-Auth-Key test:fx' } }),
+    );
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => reply({ character_count: 1, character_limit: 1000000000000 })),
+    );
+    expect(await probeDeepLUsage()).toEqual({ used: 1, limit: null });
+  });
+
+  it('stays silent when the key is missing or usage is unavailable', async () => {
+    expect(await probeDeepLUsage()).toBeNull();
+    process.env.ACV_DEEPL_API_KEY = 'test:fx';
+    vi.stubGlobal('fetch', vi.fn(async () => reply({}, false)));
+    expect(await probeDeepLUsage()).toBeNull();
+    vi.stubGlobal('fetch', vi.fn(async () => reply({ character_count: 'bad' })));
+    expect(await probeDeepLUsage()).toBeNull();
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('offline'); }));
+    expect(await probeDeepLUsage()).toBeNull();
+  });
+
+  it('exposes usage in the backend probe without changing the other backend', async () => {
+    process.env.ACV_DEEPL_API_KEY = 'test:fx';
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) =>
+        url === DEEPL_USAGE_ENDPOINT
+          ? reply({ character_count: 180118, character_limit: 1250000 })
+          : reply({ data: [{ id: 'qwen3:4b-instruct-2507-q4_K_M' }] }),
+      ),
+    );
+    const statuses = await probeTranslators();
+    expect(statuses[0].usage).toEqual({ used: 180118, limit: 1250000 });
+    expect(statuses[0].available).toBe(true);
+    expect(statuses[1].usage).toBeUndefined();
+    expect(statuses[1].available).toBe(true);
   });
 });
 

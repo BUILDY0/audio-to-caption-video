@@ -1,6 +1,12 @@
-import { deeplLanguage, type TranslationLanguage } from '../src/translation-languages';
+import {
+  deeplLanguage,
+  type TranslationLanguage,
+  type TranslationUsage,
+} from '../src/translation-languages';
 // Free-plan keys (ending in :fx) must use api-free.deepl.com; paid keys use api.deepl.com.
 export const DEEPL_ENDPOINT = 'https://api-free.deepl.com/v2/translate';
+export const DEEPL_USAGE_ENDPOINT = 'https://api-free.deepl.com/v2/usage';
+const NO_COST_LIMIT = 1000000000000;
 const BATCH_SIZE = 50; // DeepL accepts at most 50 text parameters per request.
 const MAX_SEGMENTS = 800;
 const MAX_CHARS = 100000;
@@ -11,6 +17,31 @@ function deeplError(status: number, message?: string) {
   if (status === 456) return 'DeepL 免费额度已用尽（456），请更换 key 或升级计划' + detail;
   if (status === 429) return 'DeepL 请求过于频繁（429），请稍后重试' + detail;
   return `DeepL 翻译失败（${status}）` + detail;
+}
+
+/** GET /v2/usage reports the current billing period; failures must never disable a backend probe. */
+export async function probeDeepLUsage(): Promise<TranslationUsage | null> {
+  const key = process.env.ACV_DEEPL_API_KEY?.trim();
+  if (!key) return null;
+  try {
+    const response = await fetch(DEEPL_USAGE_ENDPOINT, {
+      headers: { Authorization: 'DeepL-Auth-Key ' + key },
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!response.ok) return null;
+    const data = (await response.json()) as {
+      character_count?: number;
+      character_limit?: number;
+    };
+    if (typeof data.character_count !== 'number' || typeof data.character_limit !== 'number')
+      return null;
+    return {
+      used: data.character_count,
+      limit: data.character_limit >= NO_COST_LIMIT ? null : data.character_limit,
+    };
+  } catch {
+    return null;
+  }
 }
 
 /** Batch translation: DeepL returns one translation per `text` parameter, in the same order. */

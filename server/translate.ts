@@ -6,7 +6,7 @@ import {
   type TranslationBackendStatus,
   type TranslationLanguage,
 } from '../src/translation-languages';
-import { translateWithDeepL } from './translate-deepl';
+import { probeDeepLUsage, translateWithDeepL } from './translate-deepl';
 import { probeLocalLlm, translateWithLocalLlm } from './translate-local-llm';
 
 /** Every backend returns one translated string per input caption, in the same order. */
@@ -25,16 +25,18 @@ export function getTranslator(id: TranslationBackend): Translator {
 }
 /** Backends are probed independently so one being offline never disables the other. */
 export async function probeTranslators(): Promise<TranslationBackendStatus[]> {
-  const local = await probeLocalLlm();
+  const [local, usage] = await Promise.all([probeLocalLlm(), probeDeepLUsage()]);
+  const configured = Boolean(process.env.ACV_DEEPL_API_KEY?.trim());
   return translationBackends.map((backend) =>
     backend.id === 'deepl'
       ? {
           id: backend.id,
           label: backend.label,
-          available: Boolean(process.env.ACV_DEEPL_API_KEY?.trim()),
-          reason: process.env.ACV_DEEPL_API_KEY?.trim()
+          available: configured,
+          reason: configured
             ? '已配置 ACV_DEEPL_API_KEY（免费端点 api-free.deepl.com）'
             : '未配置 ACV_DEEPL_API_KEY，请在 .env.local 中设置后重启服务',
+          ...(usage ? { usage } : {}),
         }
       : { id: backend.id, label: backend.label, ...local },
   );

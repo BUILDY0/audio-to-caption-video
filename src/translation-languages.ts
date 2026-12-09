@@ -33,11 +33,18 @@ export const translationBackends = [
   },
 ] as const;
 export type TranslationBackend = (typeof translationBackends)[number]['id'];
+/** Near-real-time character usage of the current DeepL billing period. */
+export type TranslationUsage = {
+  used: number;
+  /** null when no Cost Control limit is set (DeepL returns 1000000000000). */
+  limit: number | null;
+};
 export type TranslationBackendStatus = {
   id: TranslationBackend;
   label: string;
   available: boolean;
   reason: string;
+  usage?: TranslationUsage;
 };
 export function isTranslationBackend(value: string): value is TranslationBackend {
   return translationBackends.some((backend) => backend.id === value);

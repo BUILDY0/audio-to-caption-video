@@ -1,4 +1,5 @@
-import { useState, type RefObject } from 'react';
+import { Fragment, useState, type RefObject } from 'react';
+import { TranslateUsage } from './TranslateDialog';
 import type { FormSettings } from '../src/schema';
 import {
   translationBackends,
@@ -529,13 +530,16 @@ export function SettingsPanel({
               {translationBackends.map((item) => {
                 const status = backendStatus.find((entry) => entry.id === item.id);
                 return (
-                  <p className="help break-word" key={item.id}>
-                    <b>{item.label}</b>：
-                    {status ? (status.available ? '可用' : '不可用') : '检测中…'}
-                    {status?.reason ? ' · ' + status.reason : ''}
-                    <br />
-                    {item.hint}
-                  </p>
+                  <Fragment key={item.id}>
+                    <p className="help break-word">
+                      <b>{item.label}</b>：
+                      {status ? (status.available ? '可用' : '不可用') : '检测中…'}
+                      {status?.reason ? ' · ' + status.reason : ''}
+                      <br />
+                      {item.hint}
+                    </p>
+                    {item.id === 'deepl' && <TranslateUsage usage={status?.usage} />}
+                  </Fragment>
                 );
               })}
               <details className="advanced">
