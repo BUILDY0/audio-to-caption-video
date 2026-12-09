@@ -15,7 +15,7 @@ import {
   concatCaptions,
 } from '../server/caption-merge';
 import { defaultForm, videoPropsSchema, type Caption } from '../src/schema';
-import { srtTimestamp } from '../src/caption-utils';
+import { srtTimestamp, toSrt } from '../src/caption-utils';
 import type { Job } from '../server/batch';
 import { ROOT } from '../server/paths';
 
@@ -69,7 +69,9 @@ function harness(
       return JSON.stringify({ format: { duration: duration / 1000 } });
     }) as typeof runProcessType,
     stat: (async () => ({})) as unknown as typeof statType,
-    readFile: (async () => {
+    readFile: (async (file: string) => {
+      const content = written.get(path.basename(String(file)));
+      if (content !== undefined) return content;
       if (stored !== undefined) return JSON.stringify(stored);
       throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
     }) as unknown as typeof readFileType,
@@ -187,6 +189,99 @@ describe('合并字幕记录', () => {
     expect(h.manager.merges).toHaveLength(0);
     expect(h.removed).toContain(merge.name);
     expect(h.removed).toContain(decodeURIComponent(merge.translation!.url.split('/').pop()!));
+  });
+  it('事后翻译已生成的合并字幕，译文沿用合并时间轴并挂到记录上', async () => {
+    const h = harness();
+    const progress: number[] = [];
+    const { merge } = await h.manager.create(['a', 'b'], jobs);
+    expect(merge.translation).toBeUndefined();
+    const result = await h.manager.translateRecord(merge.id, 'en', 'local-llm', (ratio) =>
+      progress.push(ratio),
+    );
+    expect(result).toBe(merge);
+    expect(merge.translation).toMatchObject({ language: 'en', backend: 'local-llm' });
+    expect(merge.translation?.url).toMatch(
+      /^\/outputs\/a-captions-\d{8}-\d{6}\.en\.local-llm\.srt$/,
+    );
+    expect(h.manager.merges[0]).toBe(merge);
+    expect(srtFiles(h)).toHaveLength(2);
+    const translated = h.written.get(decodeURIComponent(merge.translation!.url.split('/').pop()!))!;
+    expect(translated).toContain('译文4');
+    expect(translated).toContain(srtTimestamp(2100) + ' --> ' + srtTimestamp(3100));
+    expect(h.written.get(merge.name)).toContain('B2');
+    expect(progress[0]).toBeLessThan(1);
+    expect(progress.at(-1)).toBe(1);
+  });
+  it('事后翻译读回合并字幕文件本身，不重新拼接任务字幕', async () => {
+    const h = harness(async (texts) => texts.map((text) => '译:' + text));
+    const { merge } = await h.manager.create(['a', 'b'], jobs);
+    h.written.set(
+      merge.name,
+      toSrt([
+        { text: '校对后的第一段', startMs: 0, endMs: 1000 },
+        { text: '校对后的第二段', startMs: 2100, endMs: 3100 },
+      ]),
+    );
+    await h.manager.translateRecord(merge.id, 'ja', 'deepl');
+    const translated = h.written.get(decodeURIComponent(merge.translation!.url.split('/').pop()!))!;
+    expect(translated).toContain('译:校对后的第一段');
+    expect(translated).toContain(srtTimestamp(2100) + ' --> ' + srtTimestamp(3100));
+    expect(translated).not.toContain('A1');
+  });
+  it('重译只替换关联译文，删除记录时移除最新的译文文件', async () => {
+    const h = harness(async (texts) => texts.map((text) => '新译:' + text));
+    const { merge } = await h.manager.create(['a', 'b'], jobs, {
+      targetLanguage: 'zh',
+      backend: 'deepl',
+    });
+    const firstUrl = merge.translation!.url;
+    await h.manager.translateRecord(merge.id, 'en', 'local-llm');
+    expect(merge.translation?.url).not.toBe(firstUrl);
+    expect(h.removed).toEqual([]);
+    await h.manager.remove(merge.id);
+    expect(h.removed).toContain(merge.name);
+    expect(h.removed).toContain(
+      decodeURIComponent(merge.translation!.url.split('/').pop()!),
+    );
+  });
+  it('事后翻译失败保留原合并字幕与已有译文', async () => {
+    let fail = false;
+    const h = harness(async (texts) => {
+      if (fail) throw new Error('后端离线');
+      return texts.map((text) => '译:' + text);
+    });
+    const { merge } = await h.manager.create(['a', 'b'], jobs, {
+      targetLanguage: 'zh',
+      backend: 'deepl',
+    });
+    const firstUrl = merge.translation!.url;
+    fail = true;
+    await expect(h.manager.translateRecord(merge.id, 'en', 'deepl')).rejects.toThrow('后端离线');
+    expect(merge.translation?.url).toBe(firstUrl);
+    expect(h.removed).toEqual([]);
+    expect(srtFiles(h)).toHaveLength(2);
+  });
+  it('事后翻译拒绝无效记录与语言，并防止重复点击', async () => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = () => resolve();
+    });
+    const h = harness(async (texts) => {
+      await gate;
+      return texts.map((text) => '译:' + text);
+    });
+    await expect(h.manager.translateRecord('missing', 'zh', 'deepl')).rejects.toThrow(
+      '找不到合并字幕记录',
+    );
+    const { merge } = await h.manager.create(['a', 'b'], jobs);
+    await expect(h.manager.translateRecord(merge.id, 'zz', 'deepl')).rejects.toThrow(
+      '不支持的目标语言',
+    );
+    const first = h.manager.translateRecord(merge.id, 'zh', 'deepl');
+    await expect(h.manager.translateRecord(merge.id, 'zh', 'deepl')).rejects.toThrow('正在翻译');
+    release();
+    await first;
+    expect(merge.translation?.language).toBe('zh');
   });
   it('分组合并逐组创建，单组失败不中断其余分组', async () => {
     const h = harness();

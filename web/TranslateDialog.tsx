@@ -13,6 +13,8 @@ type Props = {
   segments: number;
   /** 传入时进入批量模式：一次翻译多个勾选任务。 */
   count?: number;
+  /** 目标是已生成的合并字幕而非任务字幕时，切换标题与说明文案。 */
+  captionMerge?: boolean;
   language: string;
   onLanguage: (value: string) => void;
   backend: TranslationBackend;
@@ -48,6 +50,7 @@ export function TranslateDialog({
   name,
   segments,
   count,
+  captionMerge,
   language,
   onLanguage,
   backend,
@@ -99,6 +102,11 @@ export function TranslateDialog({
   }, []);
   const selected = translationBackends.find((item) => item.id === backend);
   const batch = count !== undefined;
+  const note = captionMerge
+    ? '译文逐段保持合并字幕的时间轴，另存为新的 SRT 并挂在该合并字幕下，原合并字幕、画面字幕与成片不变。每条合并字幕只保留最新生成的一份译文字幕，旧译文在退出程序后按引用清理。'
+    : '译文逐段保持原时间轴，另存为新的 SRT 并出现在任务行，原字幕、画面字幕与成片不变。' +
+      (batch ? `逐个翻译选中的 ${count} 个任务，单个任务失败不影响其余任务；` : '') +
+      '每个任务只保留最新生成的一份译文字幕，旧译文在退出程序后按引用清理。';
   return (
     <div
       className="modal-overlay translate-overlay"
@@ -114,7 +122,9 @@ export function TranslateDialog({
         aria-labelledby="translate-dialog-title"
       >
         <header className="dialog-header">
-          <h2 id="translate-dialog-title">{batch ? '批量翻译字幕' : '翻译字幕'}</h2>
+          <h2 id="translate-dialog-title">
+            {captionMerge ? '翻译合并字幕' : batch ? '批量翻译字幕' : '翻译字幕'}
+          </h2>
           <p className="dialog-header-meta">
             <span className="dialog-header-name" title={name}>
               {batch ? `已选中 ${count} 个任务` : `${name} · ${segments} 段`}
@@ -173,11 +183,8 @@ export function TranslateDialog({
             {backend === 'deepl'
               ? '使用 DeepL 在线翻译，字幕文本会发送给第三方；'
               : '使用本机 LLM，字幕文本不出网；'}
-            译文逐段保持原时间轴，另存为新的 SRT 并出现在任务行，原字幕、画面字幕与成片不变。
-            {batch
-              ? `逐个翻译选中的 ${count} 个任务，单个任务失败不影响其余任务；`
-              : ''}
-            每个任务只保留最新生成的一份译文字幕，旧译文在退出程序后按引用清理。弹窗选择保存在本机浏览器；「设置 → 翻译」配置的是渲染后翻译与弹窗的默认值。
+            {note}
+            弹窗选择保存在本机浏览器；「设置 → 翻译」配置的是渲染后翻译与弹窗的默认值。
           </p>
           {error && (
             <div className="inline-error" role="alert">

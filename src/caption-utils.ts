@@ -24,6 +24,66 @@ export function toSrt(lines: Caption[]) {
     .map((l, i) => `${i + 1}\n${srtTimestamp(l.startMs)} --> ${srtTimestamp(l.endMs)}\n${l.text}\n`)
     .join('\n');
 }
+const normalize = (text: string) => text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+const TIME = /^(\d{1,3}:)?(\d{1,2}):(\d{1,2})[,.](\d{1,3})$/;
+
+/** Accepts HH:MM:SS,mmm / HH:MM:SS.mmm and the shorter MM:SS,mmm form. */
+export function parseCaptionTime(value: string) {
+  const match = TIME.exec(value.trim());
+  if (!match) return null;
+  const [, hours, minutes, seconds, fraction] = match;
+  if (Number(minutes) >= 60 || Number(seconds) >= 60) return null;
+  return (
+    (Number(hours ? hours.slice(0, -1) : 0) * 3600 + Number(minutes) * 60 + Number(seconds)) *
+      1000 +
+    Number(fraction.padEnd(3, '0'))
+  );
+}
+
+/** Parses a timeline line, ignoring SRT position tags after the end timestamp. */
+export function parseTimeline(line: string) {
+  const parts = line.trim().split(/\s*-->\s*/);
+  if (parts.length !== 2) return null;
+  const startMs = parseCaptionTime(parts[0]);
+  const endMs = parseCaptionTime(parts[1].split(/\s+/)[0]);
+  return startMs === null || endMs === null ? null : { startMs, endMs };
+}
+
+const isIndex = (row: string) => /^\d+$/.test(row.trim());
+
+/** Parses SRT written by toSrt(); also tolerates blank lines, indices and position tags. */
+export function parseSrt(text: string): Caption[] {
+  const rows = normalize(text).split('\n');
+  const result: Caption[] = [];
+  let i = 0;
+  while (i < rows.length) {
+    while (i < rows.length && (rows[i].trim() === '' || isIndex(rows[i]))) i++;
+    if (i >= rows.length) break;
+    const timeline = parseTimeline(rows[i]);
+    if (!timeline)
+      throw new Error(
+        `第 ${result.length + 1} 段：SRT 时间轴无法识别，应为 00:00:00,000 --> 00:00:01,000`,
+      );
+    i++;
+    const body: string[] = [];
+    while (
+      i < rows.length &&
+      !parseTimeline(rows[i]) &&
+      !(isIndex(rows[i]) && i + 1 < rows.length && parseTimeline(rows[i + 1]))
+    ) {
+      body.push(rows[i]);
+      i++;
+    }
+    const captionText = body
+      .map((row) => row.trim())
+      .join('\n')
+      .replace(/\n{2,}/g, '\n')
+      .trim();
+    if (!captionText) throw new Error(`第 ${result.length + 1} 段：SRT 字幕文字为空`);
+    result.push({ ...timeline, text: captionText });
+  }
+  return result;
+}
 /** The line visible at a point in time; gaps between segments show nothing. */
 export function captionAtTime(lines: Caption[], nowMs: number) {
   return lines.find((line) => nowMs >= line.startMs && nowMs < line.endMs);

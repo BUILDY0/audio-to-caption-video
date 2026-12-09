@@ -290,6 +290,25 @@ export async function buildApp() {
         ),
     );
   });
+  app.post('/api/caption-merges/:id/translate', async (req) => {
+    const { id } = idSchema.parse(req.params);
+    const { targetLanguage, backend } = translateOption.parse(req.body);
+    return operationProgress.track(
+      'caption-merge-translate',
+      `正在用${backend === 'deepl' ? ' DeepL ' : ' 本机 LLM '}翻译合并字幕`,
+      1,
+      async (report) => {
+        const merge = await captionMergeManager.translateRecord(
+          id,
+          targetLanguage,
+          backend,
+          (ratio) => report(Math.max(0, Math.min(1, ratio))),
+        );
+        report(1, '合并字幕译文已生成');
+        return { merge };
+      },
+    );
+  });
   app.post('/api/caption-merges/:id/delete', async (req) =>
     captionMergeManager.remove((req.params as { id: string }).id),
   );

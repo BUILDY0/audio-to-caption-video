@@ -93,6 +93,7 @@ const operationKinds: OperationKind[] = [
   'merge-groups',
   'caption-merge',
   'caption-merge-groups',
+  'caption-merge-translate',
 ];
 /** busy 标签到服务端操作类型；同一端点可由多个入口触发。 */
 export function operationKindForBusy(busy: string | null): OperationKind | null {

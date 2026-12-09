@@ -1,67 +1,11 @@
 import { captionSchema, type Caption } from '../src/schema';
-import { toSrt, validateTimeline } from '../src/caption-utils';
+import { parseSrt, toSrt, validateTimeline } from '../src/caption-utils';
+
+export { parseCaptionTime, parseTimeline } from '../src/caption-utils';
 
 export type CaptionFormat = 'srt' | 'txt';
 
 const normalize = (text: string) => text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
-const TIME = /^(\d{1,3}:)?(\d{1,2}):(\d{1,2})[,.](\d{1,3})$/;
-
-/** Accepts HH:MM:SS,mmm / HH:MM:SS.mmm and the shorter MM:SS,mmm form. */
-export function parseCaptionTime(value: string) {
-  const match = TIME.exec(value.trim());
-  if (!match) return null;
-  const [, hours, minutes, seconds, fraction] = match;
-  if (Number(minutes) >= 60 || Number(seconds) >= 60) return null;
-  return (
-    (Number(hours ? hours.slice(0, -1) : 0) * 3600 + Number(minutes) * 60 + Number(seconds)) *
-      1000 +
-    Number(fraction.padEnd(3, '0'))
-  );
-}
-
-/** Parses a timeline line, ignoring SRT position tags after the end timestamp. */
-export function parseTimeline(line: string) {
-  const parts = line.trim().split(/\s*-->\s*/);
-  if (parts.length !== 2) return null;
-  const startMs = parseCaptionTime(parts[0]);
-  const endMs = parseCaptionTime(parts[1].split(/\s+/)[0]);
-  return startMs === null || endMs === null ? null : { startMs, endMs };
-}
-
-const isIndex = (row: string) => /^\d+$/.test(row.trim());
-
-function parseSrt(text: string): Caption[] {
-  const rows = normalize(text).split('\n');
-  const result: Caption[] = [];
-  let i = 0;
-  while (i < rows.length) {
-    while (i < rows.length && (rows[i].trim() === '' || isIndex(rows[i]))) i++;
-    if (i >= rows.length) break;
-    const timeline = parseTimeline(rows[i]);
-    if (!timeline)
-      throw new Error(
-        `第 ${result.length + 1} 段：SRT 时间轴无法识别，应为 00:00:00,000 --> 00:00:01,000`,
-      );
-    i++;
-    const body: string[] = [];
-    while (
-      i < rows.length &&
-      !parseTimeline(rows[i]) &&
-      !(isIndex(rows[i]) && i + 1 < rows.length && parseTimeline(rows[i + 1]))
-    ) {
-      body.push(rows[i]);
-      i++;
-    }
-    const captionText = body
-      .map((row) => row.trim())
-      .join('\n')
-      .replace(/\n{2,}/g, '\n')
-      .trim();
-    if (!captionText) throw new Error(`第 ${result.length + 1} 段：SRT 字幕文字为空`);
-    result.push({ ...timeline, text: captionText });
-  }
-  return result;
-}
 
 /** TXT is plain text only: one line per caption, reusing the draft's timeline. */
 function parseTxt(text: string, current: Caption[]): Caption[] {

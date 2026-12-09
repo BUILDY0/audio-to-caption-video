@@ -8,7 +8,8 @@ export type OperationKind =
   | 'merge'
   | 'merge-groups'
   | 'caption-merge'
-  | 'caption-merge-groups';
+  | 'caption-merge-groups'
+  | 'caption-merge-translate';
 
 export type Operation = {
   id: string;

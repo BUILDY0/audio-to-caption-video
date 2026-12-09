@@ -120,6 +120,7 @@ export function App() {
     [studioBusy, setStudioBusy] = useState(false),
     [studioUrl, setStudioUrl] = useState('');
   const [translateJobId, setTranslateJobId] = useState<string | null>(null),
+    [translateCaptionMergeId, setTranslateCaptionMergeId] = useState<string | null>(null),
     [translateLang, setTranslateLang] = useState<string>(defaultForm.translateLanguage);
   const [detailJobId, setDetailJobId] = useState<string | null>(null);
   const [translateBackend, setTranslateBackend] = useState<TranslationBackend>(() => {
@@ -150,6 +151,7 @@ export function App() {
   const selected = jobs.find((job) => job.id === selectedId),
     editing = jobs.find((job) => job.id === editor?.jobId),
     translateTarget = jobs.find((job) => job.id === translateJobId),
+    translateTargetMerge = captionMerges.find((record) => record.id === translateCaptionMergeId),
     detailJob = jobs.find((job) => job.id === detailJobId);
   const parsedForm = formSchema.safeParse(form);
   const formError = parsedForm.success
@@ -830,6 +832,32 @@ export function App() {
       inform(error instanceof Error ? error.message : String(error), true);
     } finally {
       setBusy(null);
+    }
+  }
+  /** 对已生成的合并字幕事后翻译：服务端读回该 SRT，译文沿用合并时间轴。 */
+  async function translateCaptionMerge(record: CaptionMergeRecord) {
+    if (lock) return;
+    setBusy('caption-merge-translate');
+    setNotice(null);
+    try {
+      const result = await api<{ merge: CaptionMergeRecord }>(
+        '/api/caption-merges/' + record.id + '/translate',
+        { targetLanguage: translateLang, backend: translateBackend },
+      );
+      setCaptionMerges((old) =>
+        old.map((item) => (item.id === result.merge.id ? result.merge : item)),
+      );
+      const label =
+        translationBackends.find((item) => item.id === translateBackend)?.short ?? translateBackend;
+      inform(
+        `已用 ${label} 生成${translationLanguageLabel(translateLang)}合并字幕译文，可在「合并字幕」下载；原合并字幕与成片不变。`,
+      );
+      setTranslateCaptionMergeId(null);
+    } catch (error) {
+      inform(error instanceof Error ? error.message : String(error), true);
+    } finally {
+      setBusy(null);
+      void refreshTranslateBackends();
     }
   }
   async function deleteCaptionMerge(record: CaptionMergeRecord) {
@@ -1808,6 +1836,15 @@ export function App() {
                         </ol>
                       </details>
                       <button
+                        className="text-button"
+                        aria-label={'翻译合并字幕 ' + record.name}
+                        disabled={lock || !connected}
+                        title="读取这份合并字幕，逐段保持合并时间轴生成译文字幕"
+                        onClick={() => setTranslateCaptionMergeId(record.id)}
+                      >
+                        {record.translation ? '重新翻译' : '翻译'}
+                      </button>
+                      <button
                         className="text-button danger"
                         aria-label={'删除合并字幕 ' + record.name}
                         disabled={lock}
@@ -2238,12 +2275,13 @@ export function App() {
         />
       )}
       {detailJob && <JobDetailDialog job={detailJob} onClose={() => setDetailJobId(null)} />}
-      {(translateTarget || batchTranslateOpen) && (
+      {(translateTarget || translateTargetMerge || batchTranslateOpen) && (
         <TranslateDialog
-          name={translateTarget?.name ?? ''}
-          segments={translateTarget?.props?.lines.length ?? 0}
+          name={translateTarget?.name ?? translateTargetMerge?.name ?? ''}
+          segments={translateTarget?.props?.lines.length ?? translateTargetMerge?.lines ?? 0}
+          captionMerge={Boolean(translateTargetMerge)}
           count={
-            batchTranslateOpen
+            batchTranslateOpen && !translateTargetMerge
               ? selectedBatchJobs.filter((j) => j.props?.lines.length).length
               : undefined
           }
@@ -2256,10 +2294,15 @@ export function App() {
           operation={activeOperation}
           error={notice?.error ? notice.text : ''}
           onSubmit={() =>
-            void (batchTranslateOpen ? translateSelectedJobs() : translateJob(translateTarget!))
+            void (batchTranslateOpen && !translateTargetMerge
+              ? translateSelectedJobs()
+              : translateTargetMerge
+                ? translateCaptionMerge(translateTargetMerge)
+                : translateJob(translateTarget!))
           }
           onClose={() => {
             setTranslateJobId(null);
+            setTranslateCaptionMergeId(null);
             setBatchTranslateOpen(false);
           }}
         />

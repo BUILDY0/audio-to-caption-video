@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { readFile, writeFile, rename, rm, stat } from 'node:fs/promises';
 import { captionSchema, type Caption } from '../src/schema';
-import { toSrt, validateTimeline } from '../src/caption-utils';
+import { parseSrt, toSrt, validateTimeline } from '../src/caption-utils';
 import {
   isTranslationLanguage,
   type TranslationBackend,
@@ -122,6 +122,8 @@ export class CaptionMergeManager extends EventEmitter {
   records: CaptionMergeRecord[] = [];
   private writes = Promise.resolve();
   private busy = false;
+  /** 事后翻译不占用 create() 的合并锁，只按记录防重复点击。 */
+  private translating = new Set<string>();
   constructor(overrides: Partial<CaptionMergeServices> = {}) {
     super();
     this.services = { ...captionMergeServices, ...overrides };
@@ -278,6 +280,63 @@ export class CaptionMergeManager extends EventEmitter {
       throw e;
     } finally {
       this.busy = false;
+    }
+  }
+  /**
+   * 对已生成的合并字幕事后翻译：读回记录的 SRT 本身，逐段沿用合并时间轴另存译文，
+   * 不重新拼接 job.props.lines，因此校对过或来源任务已删除的合并字幕也能翻译。
+   */
+  async translateRecord(
+    id: string,
+    targetLanguage: string,
+    backend: TranslationBackend,
+    onRatio?: (ratio: number) => void,
+  ): Promise<CaptionMergeRecord> {
+    const record = this.records.find((item) => item.id === id);
+    if (!record) throw new Error('找不到合并字幕记录');
+    if (!isTranslationLanguage(targetLanguage))
+      throw new Error('不支持的目标语言：' + targetLanguage);
+    if (this.translating.has(id)) throw new Error('该合并字幕正在翻译，请稍候');
+    if (captionMergeFilename(record.output) !== record.name)
+      throw new Error('合并字幕记录无效');
+    const durationMs = Number.isFinite(record.durationMs)
+      ? record.durationMs
+      : Number.MAX_SAFE_INTEGER;
+    this.translating.add(id);
+    let createdFile = '';
+    try {
+      const content = await this.services.readFile(path.join(OUT, record.name), 'utf8');
+      const lines = validateTimeline(captionSchema.array().parse(parseSrt(content)), durationMs);
+      if (!lines.length) throw new Error('合并字幕文件没有字幕段');
+      onRatio?.(0.1);
+      const texts = await this.services.getTranslator(backend).translate(
+        lines.map((line) => line.text),
+        targetLanguage as TranslationLanguage,
+        (ratio) => onRatio?.(0.1 + 0.8 * Math.max(0, Math.min(1, ratio))),
+      );
+      const translated = applyTranslations(lines, texts, durationMs);
+      const translatedName = record.name.replace(/\.srt$/, `.${targetLanguage}.${backend}.srt`);
+      if (!CAPTION_MERGE_NAME.test(translatedName))
+        throw new Error('合并字幕译文文件名无效');
+      await this.services.writeFile(path.join(OUT, translatedName), toSrt(translated), 'utf8');
+      createdFile = path.join(OUT, translatedName);
+      // 与任务译文一样只保留最新关联的一份；旧译文脱离引用后由清理脚本按引用回收。
+      record.translation = {
+        language: targetLanguage,
+        url: '/outputs/' + encodeURIComponent(translatedName),
+        backend,
+        createdAt: new Date().toISOString(),
+      };
+      this.emitChange();
+      createdFile = '';
+      onRatio?.(1);
+      return record;
+    } catch (e) {
+      // 只清理本次尚未关联到记录的译文文件，不删已有译文。
+      if (createdFile) await this.services.rm(createdFile, { force: true }).catch(() => {});
+      throw e;
+    } finally {
+      this.translating.delete(id);
     }
   }
   /** 分组合并：逐组按顺序创建，单组失败（或译文 warning）不影响其余分组。 */
