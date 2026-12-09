@@ -9,8 +9,10 @@ import {
 } from 'react';
 import { Player, type PlayerRef } from '@remotion/player';
 import { Video } from '../src/Video';
-import type { VideoProps } from '../src/schema';
+import type { Caption, VideoProps } from '../src/schema';
+import { captionAtTime } from '../src/caption-utils';
 import { fitPreview } from './preview-layout';
+import { parseCaptionFile } from './caption-files';
 
 // 图标按钮与左右方向键共用的跳转步长（秒）。
 const SEEK_STEP_SECONDS = 2;
@@ -47,18 +49,23 @@ export const VideoPreview = ({
   inputProps,
   playerRef,
   stageStyle,
+  translationUrl,
 }: {
   inputProps: VideoProps;
   playerRef?: Ref<PlayerRef>;
   stageStyle?: CSSProperties;
+  /** 任务已有译文字幕时的 SRT 地址，传入后才会出现「翻译字幕预览」勾选框。 */
+  translationUrl?: string;
 }) => {
   const stage = useRef<HTMLDivElement>(null);
   const player = useRef<PlayerRef | null>(null);
   const hovered = useRef(false);
   const [size, setSize] = useState({ width: 0, height: 0 });
+  const [playerInstance, setPlayerInstance] = useState<PlayerRef | null>(null);
   const attachPlayer = useCallback(
     (instance: PlayerRef | null) => {
       player.current = instance;
+      setPlayerInstance(instance);
       if (typeof playerRef === 'function') playerRef(instance);
       else if (playerRef) (playerRef as { current: PlayerRef | null }).current = instance;
     },
@@ -119,6 +126,55 @@ export const VideoPreview = ({
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
   }, [durationInFrames, inputProps.fps]);
+  const [translationOn, setTranslationOn] = useState(false);
+  const [translationLines, setTranslationLines] = useState<Caption[]>([]);
+  const [translationText, setTranslationText] = useState('');
+  const [translationError, setTranslationError] = useState('');
+  // 译文只以 SRT 文件形式保存，预览时读取一次，不进入 VideoProps 渲染契约。
+  useEffect(() => {
+    setTranslationOn(false);
+    setTranslationLines([]);
+    setTranslationText('');
+    setTranslationError('');
+    if (!translationUrl) return;
+    let active = true;
+    const controller = new AbortController();
+    fetch(translationUrl, { signal: controller.signal })
+      .then((response) => {
+        if (!response.ok) throw new Error('译文字幕文件不可用');
+        return response.text();
+      })
+      .then((text) => {
+        if (active)
+          setTranslationLines(parseCaptionFile(text, 'translation.srt', [], inputProps.durationMs));
+      })
+      .catch((error: unknown) => {
+        if (active)
+          setTranslationError(error instanceof Error ? error.message : '译文字幕加载失败');
+      });
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [translationUrl, inputProps.durationMs]);
+  // 跟随播放器帧号显示当前时间段的译文，间隙与视频结束后不显示。
+  useEffect(() => {
+    if (!playerInstance || !translationOn || !translationLines.length) {
+      setTranslationText('');
+      return;
+    }
+    const sync = ({ detail }: { detail: { frame: number } }) => {
+      const nowMs = (detail.frame / inputProps.fps) * 1000;
+      setTranslationText(captionAtTime(translationLines, nowMs)?.text ?? '');
+    };
+    playerInstance.addEventListener('frameupdate', sync);
+    playerInstance.addEventListener('seeked', sync);
+    sync({ detail: { frame: playerInstance.getCurrentFrame() } });
+    return () => {
+      playerInstance.removeEventListener('frameupdate', sync);
+      playerInstance.removeEventListener('seeked', sync);
+    };
+  }, [playerInstance, translationOn, translationLines, inputProps.fps]);
   const renderCustomControls = () => (
     <div
       className="acv-seek-controls"
@@ -165,24 +221,49 @@ export const VideoPreview = ({
         hovered.current = false;
       }}
     >
+      {translationUrl && (
+        <div className="translation-preview-toggle">
+          <label className="checkbox">
+            <input
+              type="checkbox"
+              aria-label="翻译字幕预览"
+              checked={translationOn}
+              disabled={!translationLines.length}
+              onChange={(event) => setTranslationOn(event.target.checked)}
+            />
+            翻译字幕预览
+          </label>
+          {translationError && <span className="translation-preview-error">{translationError}</span>}
+        </div>
+      )}
       {size.width > 0 && (
-        <Player
-          ref={attachPlayer}
-          key={inputProps.audioSrc}
-          className="acv-player"
-          component={Video}
-          inputProps={inputProps}
-          durationInFrames={durationInFrames}
-          fps={inputProps.fps}
-          compositionWidth={inputProps.width}
-          compositionHeight={inputProps.height}
-          controls
-          renderCustomControls={renderCustomControls}
+        <div
+          className="translation-preview-frame"
           style={{ width: fitted.width, height: fitted.height, flexShrink: 0 }}
-          errorFallback={({ error }) => (
-            <div className="player-error">预览加载失败：{error.message}</div>
+        >
+          <Player
+            ref={attachPlayer}
+            key={inputProps.audioSrc}
+            className="acv-player"
+            component={Video}
+            inputProps={inputProps}
+            durationInFrames={durationInFrames}
+            fps={inputProps.fps}
+            compositionWidth={inputProps.width}
+            compositionHeight={inputProps.height}
+            controls
+            renderCustomControls={renderCustomControls}
+            style={{ width: '100%', height: '100%' }}
+            errorFallback={({ error }) => (
+              <div className="player-error">预览加载失败：{error.message}</div>
+            )}
+          />
+          {translationOn && translationText && (
+            <div className="translation-preview-line" data-translation-preview>
+              {translationText}
+            </div>
           )}
-        />
+        </div>
       )}
     </div>
   );

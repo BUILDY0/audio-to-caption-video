@@ -24,6 +24,10 @@ export function toSrt(lines: Caption[]) {
     .map((l, i) => `${i + 1}\n${srtTimestamp(l.startMs)} --> ${srtTimestamp(l.endMs)}\n${l.text}\n`)
     .join('\n');
 }
+/** The line visible at a point in time; gaps between segments show nothing. */
+export function captionAtTime(lines: Caption[], nowMs: number) {
+  return lines.find((line) => nowMs >= line.startMs && nowMs < line.endMs);
+}
 export function activeCaptionIndex(lines: Caption[], nowMs: number) {
   let result = -1;
   for (let i = 0; i < lines.length; i++) {

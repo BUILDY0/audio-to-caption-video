@@ -603,6 +603,7 @@ textarea {
   color: var(--muted);
 }
 .player-wrap {
+  position: relative;
   height: 520px;
   min-height: 520px;
   width: calc(100% - 32px);
@@ -1293,6 +1294,48 @@ progress::-moz-progress-bar {
 }
 .acv-player div:has(> .acv-seek-controls) > div:last-child {
   order: 4;
+}
+/* 译文字幕预览：仅 GUI 叠加显示，不参与 Remotion 渲染。 */
+.translation-preview-toggle {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 9px;
+  border-radius: 4px;
+  background: rgba(16, 24, 39, 0.78);
+  color: #f8fafc;
+  font-size: 11px;
+}
+.translation-preview-toggle .checkbox {
+  margin-bottom: 0;
+  white-space: nowrap;
+}
+.translation-preview-error {
+  color: #fca5a5;
+}
+.translation-preview-frame {
+  position: relative;
+}
+.translation-preview-line {
+  position: absolute;
+  left: 50%;
+  bottom: 48px;
+  transform: translateX(-50%);
+  max-width: 90%;
+  padding: 6px 12px;
+  border-radius: 4px;
+  background: rgba(16, 24, 39, 0.78);
+  color: #f8fafc;
+  font-size: 16px;
+  line-height: 1.5;
+  text-align: center;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  pointer-events: none;
 }
 .caption-file-feedback {
   display: block;

@@ -1,4 +1,10 @@
-import { toSrt, srtTimestamp, activeCaptionIndex, validateTimeline } from '../src/caption-utils';
+import {
+  toSrt,
+  srtTimestamp,
+  activeCaptionIndex,
+  captionAtTime,
+  validateTimeline,
+} from '../src/caption-utils';
 import { captionSchema, formSchema, videoPropsSchema, demoProps } from '../src/schema';
 import { normalizeGpuTimeline } from '../server/asr/faster-whisper';
 import { readFileSync } from 'node:fs';
@@ -66,6 +72,18 @@ describe('行级字幕契约', () => {
     expect(activeCaptionIndex(lines, 0)).toBe(-1);
     expect(activeCaptionIndex(lines, 400)).toBe(0);
     expect(activeCaptionIndex(lines, 700)).toBe(1);
+  });
+  it('译文按时间轴逐段出现，间隙不显示', () => {
+    const lines = [
+      { text: '片场安静', startMs: 1500, endMs: 3000 },
+      { text: '开拍', startMs: 4000, endMs: 5000 },
+    ];
+    expect(captionAtTime(lines, 1499)).toBeUndefined();
+    expect(captionAtTime(lines, 1500)?.text).toBe('片场安静');
+    expect(captionAtTime(lines, 2999)?.text).toBe('片场安静');
+    expect(captionAtTime(lines, 3000)).toBeUndefined();
+    expect(captionAtTime(lines, 4000)?.text).toBe('开拍');
+    expect(captionAtTime(lines, 5000)).toBeUndefined();
   });
   it('拒绝倒序、重叠和越界时间', () => {
     expect(() =>
