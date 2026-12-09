@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { readFileSync } from 'node:fs';
 import type {
   stat as statType,
   readFile as readFileType,
@@ -7,11 +8,12 @@ import type {
   rm as rmType,
 } from 'node:fs/promises';
 import type { runProcess as runProcessType } from '../server/process';
-import { OUT } from '../server/paths';
+import { OUT, ROOT } from '../server/paths';
 import { defaultForm } from '../src/schema';
 import type { Job } from '../server/batch';
 import {
   MergeManager,
+  MERGE_NAME,
   concatList,
   outputFilename,
   parseProbeJson,
@@ -99,6 +101,7 @@ describe('视频合并顺序与参数', () => {
     expect(record.sources.map((source) => source.id)).toEqual(['c', 'a', 'b']);
     expect(record.durationMs).toBe(35750);
     expect(record.bytes).toBe(2048);
+    expect(record.name).toMatch(/^c-merge-\d{8}-\d{6}\.mp4$/);
     expect(record.output).toBe('/outputs/' + encodeURIComponent(record.name));
     expect(h.manager.merges[0]).toBe(record);
     const call = ffmpegCall(h)!;
@@ -126,6 +129,14 @@ describe('视频合并顺序与参数', () => {
     await expect(h.manager.create(['a', 'b'], [job('a', '/outputs/a.mp4'), job('b')])).rejects.toThrow(
       '还没有成片',
     );
+  });
+
+  it('产名规则兼容旧合并成片，且清理脚本使用同一正则', () => {
+    expect(MERGE_NAME.test('c-merge-20261209-172342.mp4')).toBe(true);
+    expect(MERGE_NAME.test('中文 视频-merge-20261209-172342.mp4')).toBe(true);
+    expect(MERGE_NAME.test('merge-20261209-172342-17ab9f46.mp4')).toBe(true);
+    expect(MERGE_NAME.test('c.mp4')).toBe(false);
+    expect(readFileSync(path.join(ROOT, 'scripts/cleanup.mjs'), 'utf8')).toContain(MERGE_NAME.source);
   });
 
   it('ffprobe 输出缺少顶层闭合括号时仍能合并', async () => {

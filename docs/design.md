@@ -46,7 +46,7 @@ pending → normalizing → transcribing → awaiting-review → render-pending 
 
 ## 成片合并
 
-「合并视频」是文件级操作，不进入 `pump()` 队列、不调用 `renderVideo()`。GUI 维护按勾选顺序的 `mergeSelection`，行内 checkbox 只对有 `job.output` 的任务开放，序号可 ↑↓ 调整；`POST /api/merges` 的 body 为 `{ids: string[]}`（2–10 个，顺序即播放顺序）。`MergeManager.create()` 把 `job.output` 经 `outputFilename()` 限制为 `/outputs/` 下单层 `.mp4`，用随包 ffprobe 校验各段的视频编码/宽高/帧率/像素格式与音频编码/采样率/声道数一致（`streamSignature()`），不一致时报错而不产出文件；随后把绝对路径写成 concat 列表，调用随包 ffmpeg `-f concat -safe 0 -c copy -n -movflags +faststart`，输出唯一名 `out/merge-<时间>-<ID>.mp4`，旧片不覆盖。
+「合并视频」是文件级操作，不进入 `pump()` 队列、不调用 `renderVideo()`。GUI 维护按勾选顺序的 `mergeSelection`，行内 checkbox 只对有 `job.output` 的任务开放，序号可 ↑↓ 调整；`POST /api/merges` 的 body 为 `{ids: string[]}`（2–10 个，顺序即播放顺序）。`MergeManager.create()` 把 `job.output` 经 `outputFilename()` 限制为 `/outputs/` 下单层 `.mp4`，用随包 ffprobe 校验各段的视频编码/宽高/帧率/像素格式与音频编码/采样率/声道数一致（`streamSignature()`），不一致时报错而不产出文件；随后把绝对路径写成 concat 列表，调用随包 ffmpeg `-f concat -safe 0 -c copy -n -movflags +faststart`，输出 `out/<第一段视频名>-merge-<时间>.mp4`（视频名经 `safeOutputName()` 清洗，时间为 `YYYYMMDD-HHmmss`），配合 `-n` 保证旧片不覆盖。
 
 记录写入 `.data/merges.json` 并随 `/api/batch/status` SSE 的 `merges` 字段推送；`GET /api/merges` 提供列表，`POST /api/merges/:id/delete` 只删除记录引用的合并成片。`scripts/cleanup.mjs` 把合并记录的 `output` 一并计入 `out/` 保护集合，`--all` 才会删除。合并产物不算 Job，因此不受重启中断标记、任务精简和状态机影响。
 

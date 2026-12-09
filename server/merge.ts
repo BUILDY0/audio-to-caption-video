@@ -5,6 +5,7 @@ import { readFile, writeFile, rename, rm, stat } from 'node:fs/promises';
 import { RenderInternals } from '@remotion/renderer';
 import { DATA, OUT, CACHE } from './paths';
 import { runProcess } from './process';
+import { safeOutputName } from './assets';
 import type { Job } from './batch';
 
 export type MergeSource = { id: string; name: string; title: string };
@@ -46,7 +47,8 @@ const mergeServices = {
 };
 type MergeServices = typeof mergeServices;
 const MERGE_FILE = path.join(DATA, 'merges.json');
-const MERGE_NAME = /^merge-[\w-]+\.mp4$/;
+/** <first clip>-merge-<time>.mp4, plus the older merge-<time>-<id>.mp4 for existing records. */
+export const MERGE_NAME = /^(?:merge-[\w-]+|[^/\\\x00-\x1f]*-merge-\d{8}-\d{6})\.mp4$/;
 
 /** Only /outputs/<merge-name>.mp4 is accepted: never let a URL point outside out/. */
 export function outputFilename(url: string) {
@@ -201,6 +203,7 @@ export class MergeManager extends EventEmitter {
       const files: string[] = [];
       const sources: MergeSource[] = [];
       let signature = '';
+      let firstName = '';
       let durationMs = 0;
       for (const [index, id] of ids.entries()) {
         const job = jobsById.get(id);
@@ -214,15 +217,17 @@ export class MergeManager extends EventEmitter {
         }
         const info = await this.probe(file);
         const current = streamSignature(info);
-        if (index === 0) signature = current;
-        else if (current !== signature)
+        if (index === 0) {
+          signature = current;
+          firstName = safeOutputName(job.name);
+        } else if (current !== signature)
           throw new Error('「' + job.name + '」的编码、分辨率或帧率与第一段不一致，无法快速合并');
         durationMs += (Number(info.format?.duration) || 0) * 1000;
         files.push(file);
         sources.push({ id: job.id, name: job.name, title: job.title });
       }
       await this.services.writeFile(listFile, concatList(files), 'utf8');
-      const name = 'merge-' + timestamp() + '-' + randomUUID().slice(0, 8) + '.mp4';
+      const name = firstName + '-merge-' + timestamp() + '.mp4';
       createdFile = path.join(OUT, name);
       await this.services.run(
         this.services.ffmpeg(),

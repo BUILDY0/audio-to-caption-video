@@ -180,7 +180,9 @@ if (!all && targets.some((target) => target === 'uploads' || target === 'outputs
     if (typeof record?.output !== 'string') continue;
     try {
       const name = decodeURIComponent(record.output.split('/').pop() ?? '');
-      if (/^merge-[\w-]+\.mp4$/.test(name)) protectedOutputs.add(name);
+      // Keep in sync with MERGE_NAME in server/merge.ts (new and legacy merge names).
+      if (/^(?:merge-[\w-]+|[^/\\\x00-\x1f]*-merge-\d{8}-\d{6})\.mp4$/.test(name))
+        protectedOutputs.add(name);
     } catch {}
   }
 }
