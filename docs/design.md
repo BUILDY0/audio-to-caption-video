@@ -62,6 +62,8 @@ pending → normalizing → transcribing → awaiting-review → render-pending 
 
 「分组合并选中视频」打开 `web/GroupMergeDialog.tsx`；弹窗顶部「当前资源池」用 `resourcePool()` 按选中顺序列出文件名（可一键复制），并实时显示当前正则的分组 key、舍弃项与命中 token，正则无效或空时只列文件名；`web/group-merge.ts` 的 `planGroupMerges()` 逐个视频文件名跑正则（有捕获组取 `match[1]`，否则取 `match[0]`，未匹配舍弃），按 key 分组后用 `sortByTokens()` 稳定排序（英文逗号分隔 token，都命中按 token 索引、命中优先于未命中、都没命中位置不变），产物名前缀由 `outputStem()` 对齐服务端 `safeOutputName()`，表格展示「分组 | 合并产物文件名 | 视频列表（按顺序展示）」，单视频分组跳过、超过 10 个视频的分组禁止确定。确定后 `POST /api/merges/groups`（`{groups: string[][]}`）逐组调用 `MergeManager.create()`，单组失败不影响其余分组，结果进「合并成片」并可展开视频列表（复用 `.merge-selection` 交互）。
 
+「合并字幕」场景的「分组合并选中字幕」复用同一个 `GroupMergeDialog`（`mode="caption"`）与 `resourcePool()` / `planGroupMerges()`：资源池展示 `srtFileName(job)`，`planGroupMerges()` 第 5 参传 `captionMergeProductName()` 以对齐服务端 SRT 命名，文案与列表名随 mode 切换。确定后 `POST /api/caption-merges/groups`（`{groups, translate?}`）调用 `CaptionMergeManager.createGroups()` 逐组创建，单组失败或译文 `warning` 计入 `errors` 而不中断其余分组；结果进「合并字幕」结果区。
+
 记录写入 `.data/merges.json` 并随 `/api/batch/status` SSE 的 `merges` 字段推送；`GET /api/merges` 提供列表，`POST /api/merges/:id/delete` 只删除记录引用的合并成片。`scripts/cleanup.mjs` 把合并记录的 `output` 一并计入 `out/` 保护集合，`--all` 才会删除。合并产物不算 Job，因此不受重启中断标记、任务精简和状态机影响。
 
 ## 本地边界与迁移

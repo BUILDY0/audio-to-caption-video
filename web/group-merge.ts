@@ -84,6 +84,10 @@ export function mergeTimestamp(date = new Date()) {
 export function mergeProductName(stem: string, time: string) {
   return `${stem}-merge-${time}.mp4`;
 }
+/** 与 server/caption-merge.ts 的命名一致，用于分组合并字幕的产物预览。 */
+export function captionMergeProductName(stem: string, time: string) {
+  return `${stem}-captions-${time}.srt`;
+}
 /** 弹窗里的「当前资源池」逐行展示数据；正则无效时只展示文件名，由 plan.error 报错误。 */
 export function resourcePool(videos: GroupVideo[], pattern: string, tokenText: string): PoolItem[] {
   let regex: RegExp | undefined;
@@ -108,6 +112,7 @@ export function planGroupMerges(
   pattern: string,
   tokenText: string,
   time = mergeTimestamp(),
+  productName: (stem: string, time: string) => string = mergeProductName,
 ): GroupPlan {
   const empty: GroupPlan = { groups: [], discarded: 0, singles: 0, oversized: 0, error: '' };
   if (!pattern.trim()) return { ...empty, error: '请填写分组依据正则。' };
@@ -139,7 +144,7 @@ export function planGroupMerges(
     }
     if (list.length > 10) oversized++;
     const sorted = sortByTokens(list, tokens, (video) => video.name);
-    groups.push({ key, name: mergeProductName(sorted[0].stem, time), videos: sorted });
+    groups.push({ key, name: productName(sorted[0].stem, time), videos: sorted });
   }
   return { groups, discarded, singles, oversized, error: '' };
 }

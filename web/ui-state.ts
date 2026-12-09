@@ -106,6 +106,16 @@ export function videoFileName(job: Job) {
     return raw;
   }
 }
+/** 任务关联字幕的产物文件名；还没有字幕时给预定名。 */
+export function srtFileName(job: Job) {
+  if (!job.srt) return job.stem + '.srt';
+  const raw = job.srt.split('/').pop() ?? '';
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
 /** 任务创建时间（本地时间）；缺失或非 ISO 时间时显示占位符。 */
 export function createdAtLabel(iso?: string) {
   if (!iso) return '—';

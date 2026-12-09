@@ -188,6 +188,35 @@ describe('合并字幕记录', () => {
     expect(h.removed).toContain(merge.name);
     expect(h.removed).toContain(decodeURIComponent(merge.translation!.url.split('/').pop()!));
   });
+  it('分组合并逐组创建，单组失败不中断其余分组', async () => {
+    const h = harness();
+    const result = await h.manager.createGroups(
+      [['a', 'b'], ['a', 'a'], ['b', 'a']],
+      jobs,
+      { targetLanguage: 'zh', backend: 'deepl' },
+    );
+    expect(result.captionMerges).toHaveLength(2);
+    expect(result.errors).toHaveLength(1);
+    expect(result.errors[0].group).toBe(2);
+    expect(result.errors[0].error).toContain('重复');
+    expect(result.captionMerges.every((record) => record.durationMs === 3200)).toBe(true);
+    expect(result.captionMerges.every((record) => record.translation?.language === 'zh')).toBe(
+      true,
+    );
+    expect(srtFiles(h)).toHaveLength(4);
+  });
+  it('分组合并把译文失败记入错误但不影响合并字幕', async () => {
+    const h = harness(async () => {
+      throw new Error('后端离线');
+    });
+    const result = await h.manager.createGroups([['a', 'b']], jobs, {
+      targetLanguage: 'zh',
+      backend: 'deepl',
+    });
+    expect(result.captionMerges).toHaveLength(1);
+    expect(result.errors[0]).toEqual({ group: 1, error: expect.stringContaining('后端离线') });
+    expect(srtFiles(h)).toHaveLength(1);
+  });
   it('产名规则与清理脚本共用同一正则，且只接受单层文件名', () => {
     expect(CAPTION_MERGE_NAME.test('a-captions-20261209-120000.srt')).toBe(true);
     expect(CAPTION_MERGE_NAME.test('a-captions-20261209-120000.zh.deepl.srt')).toBe(true);

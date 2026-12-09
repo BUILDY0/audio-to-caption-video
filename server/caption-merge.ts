@@ -261,6 +261,24 @@ export class CaptionMergeManager extends EventEmitter {
       this.busy = false;
     }
   }
+  /** 分组合并：逐组按顺序创建，单组失败（或译文 warning）不影响其余分组。 */
+  async createGroups(groups: string[][], jobs: Job[], translation?: MergeTranslation) {
+    const captionMerges: CaptionMergeRecord[] = [];
+    const errors: { group: number; error: string }[] = [];
+    for (const [index, ids] of groups.entries()) {
+      try {
+        const result = await this.create(ids, jobs, translation);
+        captionMerges.push(result.merge);
+        if (result.warning) errors.push({ group: index + 1, error: result.warning });
+      } catch (e) {
+        errors.push({
+          group: index + 1,
+          error: e instanceof Error ? e.message : String(e),
+        });
+      }
+    }
+    return { captionMerges, errors };
+  }
   async remove(id: string) {
     const index = this.records.findIndex((record) => record.id === id);
     if (index < 0) throw new Error('找不到合并字幕记录');

@@ -1,5 +1,6 @@
 import { safeOutputName } from '../server/assets';
 import {
+  captionMergeProductName,
   groupKey,
   mergeProductName,
   outputStem,
@@ -108,6 +109,18 @@ describe('分组合并计划', () => {
     const plan = planGroupMerges(many, 'Lesson(\\d+)', '', time);
     expect(plan.oversized).toBe(1);
     expect(plan.groups[0].videos).toHaveLength(11);
+  });
+  it('字幕分组沿用同一套分组与排序，只替换产物名规则', () => {
+    const plan = planGroupMerges(videos, 'Lesson(\\d+)', 'recap, intro', time, captionMergeProductName);
+    expect(plan.groups.map((group) => group.videos.map((video) => video.id))).toEqual([
+      ['2', '1'],
+      ['4', '3'],
+    ]);
+    expect(plan.groups.map((group) => group.name)).toEqual([
+      'L1-recap-captions-' + time + '.srt',
+      'L2-recap-captions-' + time + '.srt',
+    ]);
+    expect(captionMergeProductName('L1', time)).toBe('L1-captions-' + time + '.srt');
   });
   it('产物名前缀与服务端 safeOutputName 一致', () => {
     for (const name of ['a.ogg', '中文 视频.mp4', 'a.b.c.wav', 'bad:name?.mp3', ' .mp4'])

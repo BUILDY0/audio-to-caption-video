@@ -48,6 +48,7 @@ import {
   durationTooltip,
   presetImageUrls,
   videoFileName,
+  srtFileName,
   createdAtLabel,
   type Model,
   type Backend,
@@ -71,6 +72,10 @@ type MergeGroupsResult = {
   errors: { group: number; error: string }[];
 };
 type CaptionMergeResult = { merge: CaptionMergeRecord; warning: string };
+type CaptionGroupMergeResult = {
+  captionMerges: CaptionMergeRecord[];
+  errors: { group: number; error: string }[];
+};
 type MergeResult = {
   merge: MergeRecord;
   captionMerge?: CaptionMergeRecord;
@@ -96,6 +101,7 @@ export function App() {
     [batchSelection, setBatchSelection] = useState<string[]>([]),
     [batchTranslateOpen, setBatchTranslateOpen] = useState(false),
     [groupMergeOpen, setGroupMergeOpen] = useState(false),
+    [captionGroupMergeOpen, setCaptionGroupMergeOpen] = useState(false),
     [mergeWithCaptions, setMergeWithCaptions] = useState(false),
     [translateMerged, setTranslateMerged] = useState(false);
   const [connected, setConnected] = useState(false),
@@ -558,6 +564,33 @@ export function App() {
       setBusy(null);
     }
   }
+  async function createCaptionGroupMerges(groups: string[][]) {
+    if (lock || !groups.length) return;
+    setBusy('caption-merge-groups');
+    setNotice(null);
+    try {
+      const result = await api<CaptionGroupMergeResult>('/api/caption-merges/groups', {
+        groups,
+        ...(translateMerged
+          ? { translate: { targetLanguage: translateLang, backend: translateBackend } }
+          : {}),
+      });
+      addCaptionMerges(result.captionMerges);
+      setCaptionGroupMergeOpen(false);
+      setCaptionSelection([]);
+      inform(
+        `已按 ${result.captionMerges.length} 个分组创建合并字幕，可在「合并字幕」中下载；原任务字幕不变。` +
+          (result.errors.length
+            ? ` ${result.errors.length} 个分组失败：第 ${result.errors[0].group} 组 ${result.errors[0].error}`
+            : ''),
+        result.errors.length > 0,
+      );
+    } catch (error) {
+      inform(error instanceof Error ? error.message : String(error), true);
+    } finally {
+      setBusy(null);
+    }
+  }
   async function jobAction(job: Job, kind: 'cancel' | 'retry') {
     if (lock) return;
     if (editor?.jobId === job.id) {
@@ -915,11 +948,16 @@ export function App() {
     name: videoFileName(job),
     stem: outputStem(job.name),
   }));
+  const groupCaptions: GroupVideo[] = captionJobs.map((job) => ({
+    id: job.id,
+    name: srtFileName(job),
+    stem: outputStem(job.name),
+  }));
   const sceneHint: Record<BatchScene, string> = {
     schedule: '选中任务做批量取消、开始与删除；带「所有」的操作不依赖选中。',
     translate: '选中有字幕的任务，按目标语言与后端批量生成译文字幕。',
     merge: '选中已生成的视频，按序号顺序无损拼接（不重编码），可同时生成对应合并字幕',
-    captions: '选中有字幕且有成片的任务，文本按序号追加、时间轴按成片实测时长偏移',
+    captions: '选中有字幕且有成片的任务，文本按序号追加、时间轴按成片实测时长偏移，可分组批量合并',
   };
   const visibleJobs = [...jobs]
     .reverse()
@@ -1411,16 +1449,36 @@ export function App() {
                     </>
                   )}
                   {batchScene === 'captions' && (
-                    <button
-                      className="button small primary"
-                      disabled={lock || !connected || captionJobs.length < 2}
-                      title={captionJobs.length < 2 ? '至少选中两个有字幕的任务' : '按当前顺序追加文本并偏移时间轴'}
-                      onClick={() => void mergeCaptionsSelected()}
-                    >
-                      {busy === 'caption-merge'
-                        ? '合并中…'
-                        : `合并 ${captionJobs.length} 份字幕`}
-                    </button>
+                    <>
+                      <button
+                        className="button small"
+                        disabled={lock || !connected || captionJobs.length < 2}
+                        title={
+                          captionJobs.length < 2
+                            ? '至少选中两个有字幕的任务'
+                            : '按正则分组批量创建合并字幕'
+                        }
+                        onClick={() => setCaptionGroupMergeOpen(true)}
+                      >
+                        {busy === 'caption-merge-groups'
+                          ? '分组合并中…'
+                          : '分组合并选中字幕'}
+                      </button>
+                      <button
+                        className="button small primary"
+                        disabled={lock || !connected || captionJobs.length < 2}
+                        title={
+                          captionJobs.length < 2
+                            ? '至少选中两个有字幕的任务'
+                            : '按当前顺序追加文本并偏移时间轴'
+                        }
+                        onClick={() => void mergeCaptionsSelected()}
+                      >
+                        {busy === 'caption-merge'
+                          ? '合并中…'
+                          : `合并 ${captionJobs.length} 份字幕`}
+                      </button>
+                    </>
                   )}
                 </div>
               </div>
@@ -2070,7 +2128,11 @@ export function App() {
           className={
             'notification' +
             (notice.error ? ' error' : '') +
-            (captionDialogOpen || translateTarget || batchTranslateOpen || groupMergeOpen
+            (captionDialogOpen ||
+            translateTarget ||
+            batchTranslateOpen ||
+            groupMergeOpen ||
+            captionGroupMergeOpen
               ? ' with-dialog'
               : '')
           }
@@ -2135,6 +2197,16 @@ export function App() {
           error={notice?.error ? notice.text : ''}
           onSubmit={(groups) => void createGroupMerges(groups)}
           onClose={() => setGroupMergeOpen(false)}
+        />
+      )}
+      {captionGroupMergeOpen && (
+        <GroupMergeDialog
+          mode="caption"
+          videos={groupCaptions}
+          busy={lock}
+          error={notice?.error ? notice.text : ''}
+          onSubmit={(groups) => void createCaptionGroupMerges(groups)}
+          onClose={() => setCaptionGroupMergeOpen(false)}
         />
       )}
     </div>

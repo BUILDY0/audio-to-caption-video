@@ -61,6 +61,10 @@ const captionMergeSchema = z.object({
   translate: translateOption.optional(),
   mergeId: z.string().max(100).optional(),
 });
+const captionMergeGroupsSchema = z.object({
+  groups: z.array(mergeIds).min(1).max(50),
+  translate: translateOption.optional(),
+});
 export async function buildApp() {
   // Node 22 loads local credentials without a dependency; existing env vars take precedence.
   for (const name of ['.env.local', '.env']) {
@@ -224,6 +228,10 @@ export async function buildApp() {
       durations = record.sourceDurations;
     }
     return captionMergeManager.create(ids, batchQueue.jobs, translate, { mergeId, durations });
+  });
+  app.post('/api/caption-merges/groups', async (req) => {
+    const { groups, translate } = captionMergeGroupsSchema.parse(req.body);
+    return captionMergeManager.createGroups(groups, batchQueue.jobs, translate);
   });
   app.post('/api/caption-merges/:id/delete', async (req) =>
     captionMergeManager.remove((req.params as { id: string }).id),

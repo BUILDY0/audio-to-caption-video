@@ -1,13 +1,30 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { mergeTimestamp, planGroupMerges, resourcePool, type GroupVideo } from './group-merge';
+import {
+  captionMergeProductName,
+  mergeTimestamp,
+  planGroupMerges,
+  resourcePool,
+  type GroupVideo,
+} from './group-merge';
 type Props = {
   videos: GroupVideo[];
+  /** 视频分组沿用 MP4 命名，字幕分组沿用 SRT 命名与文案。 */
+  mode?: 'video' | 'caption';
   busy: boolean;
   error?: string;
   onSubmit: (groups: string[][]) => void;
   onClose: () => void;
 };
-export function GroupMergeDialog({ videos, busy, error, onSubmit, onClose }: Props) {
+export function GroupMergeDialog({
+  videos,
+  mode = 'video',
+  busy,
+  error,
+  onSubmit,
+  onClose,
+}: Props) {
+  const caption = mode === 'caption',
+    label = caption ? '字幕' : '视频';
   const [pattern, setPattern] = useState(''),
     [tokenText, setTokenText] = useState(''),
     [copyStatus, setCopyStatus] = useState(''),
@@ -54,8 +71,15 @@ export function GroupMergeDialog({ videos, busy, error, onSubmit, onClose }: Pro
     };
   }, []);
   const plan = useMemo(
-    () => planGroupMerges(videos, pattern, tokenText, time),
-    [videos, pattern, tokenText, time],
+    () =>
+      planGroupMerges(
+        videos,
+        pattern,
+        tokenText,
+        time,
+        caption ? captionMergeProductName : undefined,
+      ),
+    [videos, pattern, tokenText, time, caption],
   );
   const pool = useMemo(
     () => resourcePool(videos, pattern, tokenText),
@@ -100,8 +124,8 @@ export function GroupMergeDialog({ videos, busy, error, onSubmit, onClose }: Pro
         aria-labelledby="group-merge-title"
       >
         <header className="dialog-header">
-          <h2 id="group-merge-title">分组合并选中视频</h2>
-          <p className="dialog-header-meta">已选中 {videos.length} 个视频</p>
+          <h2 id="group-merge-title">{`分组合并选中${label}`}</h2>
+          <p className="dialog-header-meta">{`已选中 ${videos.length} 个${label}`}</p>
         </header>
         <div className="translate-dialog-body">
           <div className="field-grid">
@@ -127,14 +151,15 @@ export function GroupMergeDialog({ videos, busy, error, onSubmit, onClose }: Pro
             </label>
           </div>
           <p className="help">
-            逐个视频文件名跑正则：有捕获组时取索引 1 的串作分组 key，否则取索引 0；同 key 分在一组，未匹配到的视频舍弃。排序
-            token 按数组索引决定组内顺序，命中优先于未命中，都没命中保持默认顺序；产物以组内排序第一的文件名生成，文件名中的时间以实际创建时为准。
+            {`逐个${label}文件名跑正则：有捕获组时取索引 1 的串作分组 key，否则取索引 0；同 key 分在一组，` +
+              `未匹配到的${label}舍弃。排序 token 按数组索引决定组内顺序，命中优先于未命中，` +
+              '都没命中保持默认顺序；产物以组内排序第一的文件名生成，文件名中的时间以实际创建时为准。'}
           </p>
           <div className="group-merge-pool">
             <div className="group-merge-pool-head">
               <strong>当前资源池</strong>
               <span className="muted">
-                已勾选 {videos.length} 个视频 · 正则与 token 都作用于下列文件名
+                {`已勾选 ${videos.length} 个${label} · 正则与 token 都作用于下列文件名`}
               </span>
               <button
                 className="text-button"
@@ -178,7 +203,7 @@ export function GroupMergeDialog({ videos, busy, error, onSubmit, onClose }: Pro
             <div className="inline-error" role="alert">
               {plan.error ||
                 error ||
-                `有 ${plan.oversized} 个分组超过单次合并上限 10 个视频，请调整正则或选中范围。`}
+                `有 ${plan.oversized} 个分组超过单次合并上限 10 个${label}，请调整正则或选中范围。`}
             </div>
           )}
           <div className="group-merge-table-wrap">
@@ -187,7 +212,7 @@ export function GroupMergeDialog({ videos, busy, error, onSubmit, onClose }: Pro
                 <tr>
                   <th>分组</th>
                   <th>合并产物文件名</th>
-                  <th>视频列表（按顺序展示）</th>
+                  <th>{label}列表（按顺序展示）</th>
                 </tr>
               </thead>
               <tbody>
@@ -225,8 +250,8 @@ export function GroupMergeDialog({ videos, busy, error, onSubmit, onClose }: Pro
         </div>
         <footer className="dialog-footer">
           <span className="dialog-footer-status">
-            {plan.groups.length} 个可合并分组 · 舍弃 {plan.discarded} 个未匹配视频
-            {plan.singles ? ` · 跳过 ${plan.singles} 个单视频分组` : ''}
+            {`${plan.groups.length} 个可合并分组 · 舍弃 ${plan.discarded} 个未匹配${label}`}
+            {plan.singles ? ` · 跳过 ${plan.singles} 个单${label}分组` : ''}
           </span>
           <div className="dialog-footer-actions">
             <button
