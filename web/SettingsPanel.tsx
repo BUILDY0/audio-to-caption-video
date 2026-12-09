@@ -3,8 +3,10 @@ import { TranslateUsage } from './TranslateDialog';
 import type { FormSettings } from '../src/schema';
 import {
   translationBackends,
+  translationLanguages,
   type TranslationBackend,
   type TranslationBackendStatus,
+  type TranslationLanguage,
 } from '../src/translation-languages';
 import {
   backendModel,
@@ -21,8 +23,8 @@ type Props = {
   setTab: (tab: SettingsTab) => void;
   models: Model[];
   backend?: Backend;
-  translationBackend: TranslationBackend;
   onTranslationBackend: (backend: TranslationBackend) => void;
+  onTranslationLanguage: (language: TranslationLanguage) => void;
   translationBackends: TranslationBackendStatus[];
   busy: boolean;
   onModel: (action: 'download' | 'cancel', id: string) => void;
@@ -38,8 +40,8 @@ export function SettingsPanel({
   setTab,
   models,
   backend,
-  translationBackend,
   onTranslationBackend,
+  onTranslationLanguage,
   translationBackends: backendStatus,
   busy,
   onModel,
@@ -65,8 +67,8 @@ export function SettingsPanel({
           [
             ['video', '画面'],
             ['asr', '转录'],
-            ['translation', '翻译'],
             ['render', '渲染'],
+            ['translation', '翻译'],
           ] as const
         ).map(([key, label]) => (
           <button
@@ -509,23 +511,39 @@ export function SettingsPanel({
         {tab === 'translation' && (
           <>
             <section className="settings-group">
-              <h3 className="settings-group-title">翻译后端</h3>
-              <label className="field">
-                后端
-                <select
-                  aria-label="翻译后端"
-                  value={translationBackend}
-                  onChange={(e) => onTranslationBackend(e.target.value as TranslationBackend)}
-                >
-                  {translationBackends.map((item) => (
-                    <option key={item.id} value={item.id}>
-                      {item.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              <h3 className="settings-group-title">目标语言与后端</h3>
+              <div className="field-grid">
+                <label className="field">
+                  目标语言
+                  <select
+                    aria-label="翻译目标语言"
+                    value={s.translateLanguage}
+                    onChange={(e) => onTranslationLanguage(e.target.value as TranslationLanguage)}
+                  >
+                    {translationLanguages.map((item) => (
+                      <option key={item.code} value={item.code}>
+                        {item.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="field">
+                  后端
+                  <select
+                    aria-label="翻译后端"
+                    value={s.translateBackend}
+                    onChange={(e) => onTranslationBackend(e.target.value as TranslationBackend)}
+                  >
+                    {translationBackends.map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {item.short}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
               <p className="help">
-                任务行「翻译」使用这里选择的后端；两种后端独立可用，可分别生成同一语言的译文并各自下载。选择保存在本机浏览器。
+                目标语言与后端随批次写入任务设置；勾选左栏「渲染后翻译」或任务行「需翻译」后，译文会作为该任务调度的最后一步生成，受任务并发限制。这里的选择也是任务行「翻译」弹窗与批量翻译的默认值，后端选择另存于本机浏览器。
               </p>
               {translationBackends.map((item) => {
                 const status = backendStatus.find((entry) => entry.id === item.id);

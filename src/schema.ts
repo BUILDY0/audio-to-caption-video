@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { zColor } from '@remotion/zod-types';
+import { translationBackendIds, translationLanguageCodes } from './translation-languages';
 export const captionSchema = z
   .object({
     text: z.string().trim().min(1).max(500),
@@ -101,6 +102,10 @@ export const formSchema = videoPropsSchema
       .default('en'),
     speechStartSec: z.number().finite().nonnegative().default(0),
     review: z.boolean().default(true),
+    // 渲染完成后的动作：随任务提交并持久化，渲染结束前都可由任务行「需翻译」临时调整。
+    translateAfterRender: z.boolean().default(false),
+    translateLanguage: z.enum(translationLanguageCodes).default('zh'),
+    translateBackend: z.enum(translationBackendIds).default('deepl'),
     jobConcurrency: z.number().int().min(1).max(2).default(1),
     renderConcurrency: z
       .number()

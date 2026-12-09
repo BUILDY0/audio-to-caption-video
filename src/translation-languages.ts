@@ -17,6 +17,11 @@ export const translationLanguages = [
   { code: 'uk', label: '乌克兰语', deepl: 'UK' },
 ] as const;
 export type TranslationLanguage = (typeof translationLanguages)[number]['code'];
+/** Tuple form for zod enums in formSchema; keeps one source of truth for codes. */
+export const translationLanguageCodes = translationLanguages.map((language) => language.code) as [
+  TranslationLanguage,
+  ...TranslationLanguage[],
+];
 /** Translation backends are pluggable and independent; the GUI picks one in settings. */
 export const translationBackends = [
   {
@@ -33,6 +38,10 @@ export const translationBackends = [
   },
 ] as const;
 export type TranslationBackend = (typeof translationBackends)[number]['id'];
+export const translationBackendIds = translationBackends.map((backend) => backend.id) as [
+  TranslationBackend,
+  ...TranslationBackend[],
+];
 /** Near-real-time character usage of the current DeepL billing period. */
 export type TranslationUsage = {
   used: number;

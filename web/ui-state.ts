@@ -25,16 +25,30 @@ export const jobLabels: Record<Job['status'], string> = {
   'awaiting-review': '待校对',
   'render-pending': '等待渲染',
   rendering: '渲染中',
+  translating: '翻译中',
   done: '已完成',
   error: '失败',
   cancelled: '已取消',
 };
 export const isRunning = (job: Job) =>
-  ['pending', 'normalizing', 'transcribing', 'render-pending', 'rendering'].includes(job.status);
+  ['pending', 'normalizing', 'transcribing', 'render-pending', 'rendering', 'translating'].includes(
+    job.status,
+  );
 export const canEditJob = (job: Job) => !isRunning(job);
 /** 转录完成前可调整「需校对」，与 server/batch.ts setReview 的状态白名单一致。 */
 export const canSetReview = (job: Job) =>
   ['pending', 'normalizing', 'transcribing'].includes(job.status);
+/** 渲染完成前可调整「需翻译」，与 server/batch.ts setTranslateAfterRender 的状态白名单一致。 */
+export const canSetTranslation = (job: Job) =>
+  [
+    'pending',
+    'normalizing',
+    'transcribing',
+    'ready',
+    'awaiting-review',
+    'render-pending',
+    'rendering',
+  ].includes(job.status);
 export function matchesJobFilter(job: Job, filter: JobFilter) {
   if (filter === 'all') return true;
   if (filter === 'active') return isRunning(job);

@@ -12,7 +12,12 @@ import {
 } from '../src/schema';
 import { toSrt, validateTimeline } from '../src/caption-utils';
 import { preserveAsrCaptions } from '../src/asr-captions';
-import { isTranslationLanguage, type TranslationBackend } from '../src/translation-languages';
+import {
+  isTranslationLanguage,
+  translationLanguageLabel,
+  type TranslationBackend,
+  type TranslationLanguage,
+} from '../src/translation-languages';
 import { applyTranslations, getTranslator } from './translate';
 import { getAsset, safeOutputName } from './assets';
 import { isKnownImageUrl } from './presets';
@@ -30,6 +35,7 @@ export type JobStatus =
   | 'awaiting-review'
   | 'render-pending'
   | 'rendering'
+  | 'translating'
   | 'done'
   | 'error'
   | 'cancelled';
@@ -73,6 +79,17 @@ const runningStatuses: JobStatus[] = [
   'pending',
   'normalizing',
   'transcribing',
+  'render-pending',
+  'rendering',
+  'translating',
+];
+/** 渲染完成前可临时调整渲染后翻译动作；与 web/ui-state.ts canSetTranslation 一致。 */
+const postRenderStatuses: JobStatus[] = [
+  'pending',
+  'normalizing',
+  'transcribing',
+  'ready',
+  'awaiting-review',
   'render-pending',
   'rendering',
 ];
@@ -137,9 +154,14 @@ export class BatchQueue extends EventEmitter {
           job.transcriptionConfig ??= getTranscriptionConfig(job.settings);
         }
         if (
-          ['pending', 'normalizing', 'transcribing', 'render-pending', 'rendering'].includes(
-            job.status,
-          )
+          [
+            'pending',
+            'normalizing',
+            'transcribing',
+            'render-pending',
+            'rendering',
+            'translating',
+          ].includes(job.status)
         ) {
           job.status = 'error';
           job.stage = '服务重启，任务已中断';
@@ -213,32 +235,55 @@ export class BatchQueue extends EventEmitter {
   }
 
   /** Saves a translated SRT only: job.props.lines and the rendered video stay untouched. */
+  private async writeTranslation(
+    job: Job,
+    language: TranslationLanguage,
+    backend: TranslationBackend,
+  ) {
+    const lines = job.props!.lines;
+    const translated = applyTranslations(
+      lines,
+      await this.services.getTranslator(backend).translate(
+        lines.map((line) => line.text),
+        language,
+      ),
+      job.props!.durationMs,
+    );
+    // 后端仍参与文件名，避免重新生成时覆盖同一任务的上一份关联译文；旧文件退出时按引用清理。
+    const file = `${job.stem}.${language}.${backend}.srt`;
+    await this.services.writeFile(path.join(OUT, file), toSrt(translated), 'utf8');
+    const url = '/outputs/' + encodeURIComponent(file);
+    const entry: JobTranslation = { language, url, backend, createdAt: new Date().toISOString() };
+    this.update(job, { translation: entry });
+    return { language, url, backend };
+  }
+  /** 手动翻译是独立任务：不改 Job 状态、不进 pump()，只用 translating 集合防重复点击。 */
   async translate(id: string, language: string, backend: TranslationBackend = 'deepl') {
     if (!isTranslationLanguage(language)) throw new Error('不支持的目标语言：' + language);
-    const translator = this.services.getTranslator(backend);
     const job = this.get(id);
     if (!job.props?.lines.length) throw new Error('任务还没有字幕，转录完成后才能翻译');
     if (this.translating.has(id)) throw new Error('该任务的译文正在生成，请稍候');
     this.translating.add(id);
     try {
-      const lines = job.props.lines;
-      const translated = applyTranslations(
-        lines,
-        await translator.translate(
-          lines.map((line) => line.text),
-          language,
-        ),
-        job.props.durationMs,
-      );
-      // 后端仍参与文件名，避免重新生成时覆盖同一任务的上一份关联译文；旧文件退出时按引用清理。
-      const file = `${job.stem}.${language}.${backend}.srt`;
-      await this.services.writeFile(path.join(OUT, file), toSrt(translated), 'utf8');
-      const url = '/outputs/' + encodeURIComponent(file);
-      const entry: JobTranslation = { language, url, backend, createdAt: new Date().toISOString() };
-      this.update(job, { translation: entry });
-      return { language, url, backend };
+      return await this.writeTranslation(job, language, backend);
     } finally {
       this.translating.delete(id);
+    }
+  }
+  /** 渲染完成后的调度步骤：运行在 execute 内，占用同一个 pump 计算槽，受 jobConcurrency 约束。 */
+  private async runScheduledTranslation(job: Job, signal: AbortSignal) {
+    if (!job.props?.lines.length) return;
+    if (this.translating.has(job.id)) throw new Error('该任务的译文正在生成，请稍候');
+    this.translating.add(job.id);
+    try {
+      await this.writeTranslation(
+        job,
+        job.settings.translateLanguage,
+        job.settings.translateBackend,
+      );
+      signal.throwIfAborted();
+    } finally {
+      this.translating.delete(job.id);
     }
   }
   /** 批量翻译逐个生成，单个任务失败不影响其余任务；新译文始终是任务唯一关联的译文。 */
@@ -343,6 +388,15 @@ export class BatchQueue extends EventEmitter {
       throw new Error('只有转录完成前可以调整是否等待校对');
     if (job.settings.review === review) return job;
     this.update(job, { settings: { ...job.settings, review } });
+    return job;
+  }
+  /** 渲染完成前临时调整本任务的渲染后翻译动作；execute 在渲染结束后读取最新的 settings。 */
+  setTranslateAfterRender(id: string, enabled: boolean) {
+    const job = this.get(id);
+    if (!postRenderStatuses.includes(job.status))
+      throw new Error('只有渲染完成前可以调整是否需翻译');
+    if (job.settings.translateAfterRender === enabled) return job;
+    this.update(job, { settings: { ...job.settings, translateAfterRender: enabled } });
     return job;
   }
   retry(id: string) {
@@ -563,13 +617,34 @@ export class BatchQueue extends EventEmitter {
       onProgress: (p) => this.update(job, { progress: Math.round(42 + p * 57) }),
     });
     signal.throwIfAborted();
+    // 渲染完成后才读取开关：渲染期间通过任务行「需翻译」的临时修改在这里生效。
+    const translate = job.settings.translateAfterRender;
+    this.update(job, {
+      status: translate ? 'translating' : 'done',
+      stage: translate
+        ? `正在生成${translationLanguageLabel(job.settings.translateLanguage)}译文字幕`
+        : '已完成',
+      progress: translate ? 99 : 100,
+      output: '/outputs/' + encodeURIComponent(job.stem + '.mp4'),
+      outputStale: false,
+      renderMs: Date.now() - renderStart,
+      finishedAt: new Date().toISOString(),
+    });
+    if (!translate) return;
+    try {
+      await this.runScheduledTranslation(job, signal);
+      signal.throwIfAborted();
+    } catch (e) {
+      if (signal.aborted) throw e;
+      // 成片已经完成：翻译失败只记录提示，不把任务打回失败态。
+      this.update(job, {
+        notice: '渲染已完成，自动翻译失败：' + (e instanceof Error ? e.message : String(e)),
+      });
+    }
     this.update(job, {
       status: 'done',
       stage: '已完成',
       progress: 100,
-      output: '/outputs/' + encodeURIComponent(job.stem + '.mp4'),
-      outputStale: false,
-      renderMs: Date.now() - renderStart,
       finishedAt: new Date().toISOString(),
     });
   }

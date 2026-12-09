@@ -941,6 +941,7 @@ a.job-file-name:hover {
   color: #a03d37;
 }
 .status-rendering,
+.status-translating,
 .status-transcribing {
   color: #315c9b;
 }

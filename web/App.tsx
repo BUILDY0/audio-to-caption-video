@@ -21,6 +21,7 @@ import {
   translationLanguageLabel,
   type TranslationBackend,
   type TranslationBackendStatus,
+  type TranslationLanguage,
 } from '../src/translation-languages';
 import type { Asset } from '../server/assets';
 import type { Job } from '../server/batch';
@@ -34,6 +35,7 @@ import {
   isRunning,
   canEditJob,
   canSetReview,
+  canSetTranslation,
   matchesJobFilter,
   draftSignature,
   hasAsrChanges,
@@ -104,7 +106,7 @@ export function App() {
     [studioBusy, setStudioBusy] = useState(false),
     [studioUrl, setStudioUrl] = useState('');
   const [translateJobId, setTranslateJobId] = useState<string | null>(null),
-    [translateLang, setTranslateLang] = useState('zh');
+    [translateLang, setTranslateLang] = useState<string>(defaultForm.translateLanguage);
   const [translateBackend, setTranslateBackend] = useState<TranslationBackend>(() => {
     try {
       const saved = localStorage.getItem('acv-translate-backend');
@@ -349,7 +351,10 @@ export function App() {
         '已提交 ' +
           result.jobs.length +
           ' 个任务' +
-          (batchSettings.review ? '，转录完成后在队列中校对。' : '。'),
+          (batchSettings.review ? '，转录完成后在队列中校对。' : '。') +
+          (batchSettings.translateAfterRender
+            ? '渲染完成后会按「设置 → 翻译」自动生成译文字幕。'
+            : ''),
       );
     } catch (error) {
       inform(error instanceof Error ? error.message : String(error), true);
@@ -606,6 +611,21 @@ export function App() {
     setNotice(null);
     try {
       const updated = await api<Job>('/api/jobs/' + job.id + '/review', { review });
+      setJobs((old) => old.map((j) => (j.id === job.id ? updated : j)));
+    } catch (error) {
+      inform(String(error), true);
+    } finally {
+      setBusy(null);
+    }
+  }
+  async function setJobTranslation(job: Job, enabled: boolean) {
+    if (lock) return;
+    setBusy('translation');
+    setNotice(null);
+    try {
+      const updated = await api<Job>('/api/jobs/' + job.id + '/translate-after-render', {
+        enabled,
+      });
       setJobs((old) => old.map((j) => (j.id === job.id ? updated : j)));
     } catch (error) {
       inform(String(error), true);
@@ -1095,8 +1115,14 @@ export function App() {
               setTab={setTab}
               models={models}
               backend={backend}
-              translationBackend={translateBackend}
-              onTranslationBackend={selectTranslationBackend}
+              onTranslationBackend={(value) => {
+                selectTranslationBackend(value);
+                patch({ translateBackend: value });
+              }}
+              onTranslationLanguage={(value: TranslationLanguage) => {
+                setTranslateLang(value);
+                patch({ translateLanguage: value });
+              }}
               translationBackends={translateBackends}
               busy={lock || taskRunning}
               onModel={(kind, id) => void modelAction(kind, id)}
@@ -1175,6 +1201,18 @@ export function App() {
                     onChange={(e) => patch({ review: e.target.checked })}
                   />
                   转录后先校对
+                </label>
+                <label
+                  className="checkbox"
+                  title="渲染完成后按「设置 → 翻译」的目标语言与后端生成译文字幕，列入本任务的调度并受任务并发限制"
+                >
+                  <input
+                    type="checkbox"
+                    aria-label="渲染后翻译"
+                    checked={form.translateAfterRender}
+                    onChange={(e) => patch({ translateAfterRender: e.target.checked })}
+                  />
+                  渲染后翻译
                 </label>
                 {asrProblem && (
                   <p className="help warning">
@@ -1872,6 +1910,28 @@ export function App() {
                             onChange={(e) => void setJobReview(job, e.target.checked)}
                           />
                           需校对
+                        </label>
+                      )}
+                      {canSetTranslation(job) && (
+                        <label
+                          className="job-review"
+                          title={
+                            '渲染完成后按任务设置生成' +
+                            translationLanguageLabel(job.settings.translateLanguage) +
+                            '译文字幕（' +
+                            job.settings.translateBackend +
+                            '）'
+                          }
+                        >
+                          <input
+                            type="checkbox"
+                            role="switch"
+                            aria-label="需翻译"
+                            checked={job.settings.translateAfterRender}
+                            disabled={lock}
+                            onChange={(e) => void setJobTranslation(job, e.target.checked)}
+                          />
+                          需翻译
                         </label>
                       )}
                     </div>

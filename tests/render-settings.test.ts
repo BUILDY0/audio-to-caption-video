@@ -13,6 +13,20 @@ describe('渲染设置契约', () => {
       pixelFormat: 'yuv420p',
     });
   });
+  it('翻译配置默认关闭渲染后翻译，旧任务与旧预设由 zod 补齐', () => {
+    expect(defaultForm.translateAfterRender).toBe(false);
+    expect(defaultForm.translateLanguage).toBe('zh');
+    expect(defaultForm.translateBackend).toBe('deepl');
+    const legacy = { ...defaultForm } as Record<string, unknown>;
+    for (const key of ['translateAfterRender', 'translateLanguage', 'translateBackend'])
+      delete legacy[key];
+    const parsed = formSchema.parse(legacy);
+    expect(parsed.translateAfterRender).toBe(false);
+    expect(parsed.translateLanguage).toBe('zh');
+    expect(parsed.translateBackend).toBe('deepl');
+    expect(() => formSchema.parse({ ...defaultForm, translateLanguage: 'xx' })).toThrow();
+    expect(() => formSchema.parse({ ...defaultForm, translateBackend: 'unknown' })).toThrow();
+  });
   it('旧任务和旧预设缺少渲染字段时由 zod 补齐', () => {
     const legacy = { ...defaultForm } as Record<string, unknown>;
     for (const key of [

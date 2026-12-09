@@ -274,6 +274,10 @@ export async function buildApp() {
     const { review } = z.object({ review: z.boolean() }).parse(req.body);
     return batchQueue.setReview((req.params as { id: string }).id, review);
   });
+  app.post('/api/jobs/:id/translate-after-render', async (req) => {
+    const { enabled } = z.object({ enabled: z.boolean() }).parse(req.body);
+    return batchQueue.setTranslateAfterRender((req.params as { id: string }).id, enabled);
+  });
   app.post('/api/jobs/:id/cancel', async (req) =>
     batchQueue.cancel((req.params as { id: string }).id),
   );
@@ -350,7 +354,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     if (stopping) return;
     stopping = true;
     for (const job of batchQueue.jobs)
-      if (['normalizing', 'transcribing', 'rendering'].includes(job.status))
+      if (['normalizing', 'transcribing', 'rendering', 'translating'].includes(job.status))
         batchQueue.cancel(job.id);
     await app.close();
     // scripts/start.ts cleans up itself once all of its children have exited.

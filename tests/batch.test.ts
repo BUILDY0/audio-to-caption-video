@@ -484,6 +484,181 @@ describe('任务只关联一份译文字幕', () => {
     expect((queue.jobs[0] as Job & { translations?: unknown }).translations).toBeUndefined();
   });
 });
+describe('渲染后翻译列入任务调度', () => {
+  const translatedQueue = (overrides: ConstructorParameters<typeof BatchQueue>[0] = {}) => {
+    const calls: string[] = [];
+    const files: string[] = [];
+    const queue = createQueue({
+      getTranslator: () => ({
+        id: 'deepl',
+        translate: async (texts: string[], target: string) => {
+          calls.push(target);
+          return texts.map(() => '译文');
+        },
+      }),
+      writeFile: async (file) => {
+        files.push(String(file));
+      },
+      ...overrides,
+    });
+    return { queue, calls, files };
+  };
+  const settings = {
+    ...defaultForm,
+    review: false,
+    translateAfterRender: true,
+  };
+  it('渲染完成后按任务设置的语言与后端生成译文', async () => {
+    const { queue, calls, files } = translatedQueue();
+    const [job] = queue.submit({
+      files: [{ assetId: 'a' }],
+      settings: { ...settings, translateLanguage: 'ja', translateBackend: 'local-llm' },
+    });
+    await until(() => job.status === 'done');
+    expect(calls).toEqual(['ja']);
+    expect(job.translation?.language).toBe('ja');
+    expect(job.translation?.backend).toBe('local-llm');
+    expect(job.translation?.url).toBe(
+      '/outputs/' + encodeURIComponent(job.stem + '.ja.local-llm.srt'),
+    );
+    expect(job.output).toMatch(/mp4$/);
+    expect(job.progress).toBe(100);
+    expect(files.some((file) => file.endsWith('.ja.local-llm.srt'))).toBe(true);
+    expect(job.props?.lines[0].text).toBe('original');
+  });
+  it('默认不开启渲染后翻译', async () => {
+    const { queue, calls } = translatedQueue();
+    const [job] = queue.submit({
+      files: [{ assetId: 'a' }],
+      settings: { ...defaultForm, review: false },
+    });
+    await until(() => job.status === 'done');
+    expect(calls).toEqual([]);
+    expect(job.translation).toBeUndefined();
+  });
+  it('渲染期间临时打开「需翻译」，渲染结束后按新值执行', async () => {
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const { queue, calls } = translatedQueue({
+      renderVideo: async () => {
+        await gate;
+      },
+    });
+    const [job] = queue.submit({
+      files: [{ assetId: 'a' }],
+      settings: { ...defaultForm, review: false },
+    });
+    await until(() => job.status === 'rendering');
+    queue.setTranslateAfterRender(job.id, true);
+    expect(job.settings.translateAfterRender).toBe(true);
+    release();
+    await until(() => job.status === 'done');
+    expect(calls).toEqual(['zh']);
+    expect(job.translation?.backend).toBe('deepl');
+  });
+  it('校对阶段临时关闭「需翻译」，确认后不再翻译', async () => {
+    const { queue, calls } = translatedQueue();
+    const [job] = queue.submit({ files: [{ assetId: 'a' }], settings: { ...settings, review: true } });
+    await until(() => job.status === 'awaiting-review');
+    // 校对阶段仍在渲染完成前，「需翻译」可临时调整。
+    expect(() => queue.setTranslateAfterRender(job.id, false)).not.toThrow();
+    queue.approve(job.id, job.props!.lines);
+    await until(() => job.status === 'done');
+    expect(calls).toEqual([]);
+    expect(job.translation).toBeUndefined();
+  });
+  it('翻译中与已完成都拒绝调整，且不改动任务', async () => {
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const { queue } = translatedQueue({
+      getTranslator: () => ({
+        id: 'deepl',
+        translate: async (texts: string[]) => {
+          await gate;
+          return texts.map(() => '译文');
+        },
+      }),
+    });
+    const [job] = queue.submit({ files: [{ assetId: 'a' }], settings });
+    await until(() => job.status === 'translating');
+    const before = JSON.stringify(job);
+    expect(() => queue.setTranslateAfterRender(job.id, false)).toThrow('渲染完成前');
+    expect(JSON.stringify(job)).toBe(before);
+    release();
+    await until(() => job.status === 'done');
+    expect(() => queue.setTranslateAfterRender(job.id, false)).toThrow('渲染完成前');
+  });
+  it('自动翻译失败保留成片与已完成状态，只记处理提示', async () => {
+    const { queue } = translatedQueue({
+      getTranslator: () => ({
+        id: 'deepl',
+        translate: async () => {
+          throw new Error('DeepL 不可用');
+        },
+      }),
+    });
+    const [job] = queue.submit({ files: [{ assetId: 'a' }], settings });
+    await until(() => job.status === 'done');
+    expect(job.output).toMatch(/mp4$/);
+    expect(job.notice).toContain('DeepL 不可用');
+    expect(job.error).toBeUndefined();
+    expect(job.translation).toBeUndefined();
+  });
+  it('翻译占用调度槽，jobConcurrency=1 时不启动下一任务', async () => {
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const { queue } = translatedQueue({
+      getTranslator: () => ({
+        id: 'deepl',
+        translate: async (texts: string[]) => {
+          await gate;
+          return texts.map(() => '译文');
+        },
+      }),
+    });
+    const [first, second] = queue.submit({
+      files: [{ assetId: 'a' }, { assetId: 'b' }],
+      settings: { ...settings, jobConcurrency: 1 },
+    });
+    await until(() => first.status === 'translating');
+    expect(second.status).toBe('pending');
+    release();
+    await until(() => first.status === 'done' && second.status === 'done');
+    expect(second.translation?.language).toBe('zh');
+  });
+  it('旧任务加载时补齐配置默认值，翻译中任务按重启中断处理', async () => {
+    const legacy = [
+      {
+        id: 'old',
+        assetId: 'a',
+        name: 'a.ogg',
+        title: '旧任务',
+        status: 'translating',
+        progress: 99,
+        stage: '正在生成译文字幕',
+        settings: { review: false },
+        createdAt: '2026-01-01T00:00:00.000Z',
+        stem: 'old',
+        output: '/outputs/old.mp4',
+      },
+    ];
+    const queue = createQueue({
+      readFile: (async () => JSON.stringify(legacy)) as unknown as typeof readFileType,
+    });
+    await queue.load();
+    expect(queue.jobs[0].settings.translateAfterRender).toBe(false);
+    expect(queue.jobs[0].settings.translateLanguage).toBe('zh');
+    expect(queue.jobs[0].settings.translateBackend).toBe('deepl');
+    expect(queue.jobs[0].status).toBe('error');
+    expect(queue.jobs[0].stage).toBe('服务重启，任务已中断');
+  });
+});
 describe('批量任务调度', () => {
   it('按勾选取消、开始、删除，省略 ids 时作用于全部任务', async () => {
     const queue = createQueue();

@@ -7,6 +7,8 @@ import type { Job } from '../server/batch';
 import {
   isRunning,
   canSetReview,
+  canSetTranslation,
+  jobLabels,
   matchesJobFilter,
   hasAsrChanges,
   backendModel,
@@ -80,6 +82,32 @@ describe('本地GUI模式与动作', () => {
       'normalizing',
       'transcribing',
     ]);
+  });
+  it('渲染完成前的每个状态都可操作需翻译，翻译中/完成/失败不可见', () => {
+    const statuses: Job['status'][] = [
+      'pending',
+      'normalizing',
+      'transcribing',
+      'ready',
+      'awaiting-review',
+      'render-pending',
+      'rendering',
+      'translating',
+      'done',
+      'error',
+      'cancelled',
+    ];
+    expect(statuses.filter((status) => canSetTranslation(job(status)))).toEqual([
+      'pending',
+      'normalizing',
+      'transcribing',
+      'ready',
+      'awaiting-review',
+      'render-pending',
+      'rendering',
+    ]);
+    expect(isRunning(job('translating'))).toBe(true);
+    expect(jobLabels.translating).toBe('翻译中');
   });
   it('仅改画面/上下文不触发ASR，恢复原参数不被旧needsTranscription误阻止', () => {
     const source = {
