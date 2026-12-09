@@ -22,7 +22,8 @@ const usage = () =>
     [
       '用法: node scripts/cleanup.mjs [--jobs] [--uploads] [--outputs] [--apply] [--all]',
       '  默认按顺序预览任务数据、上传素材和产物；--apply 才真正删除。',
-      '  先清理 jobs.json：删除失败/取消的任务、创建时间超过一天的待校对任务，再只保留最新 100 条。',
+      '  先清理 jobs.json：删除素材或音频 WAV 丢失的任务（任何状态）、已完成但成片丢失的任务，',
+      '  再删除失败/取消的任务、创建时间超过一天的待校对任务，最后只保留最新 100 条。',
       '  随后清理上传素材和成片，默认保留剩余任务、合并成片与合并字幕记录引用的文件（含每个任务最新关联的译文字幕）；--all 连这些一起删除。',
       '  .data/presets/（预设图片副本）永不清理；执行前请停止 npm run dev / npm run server。',
     ].join('\n'),
@@ -66,13 +67,49 @@ const mediaName = (url) => {
   }
 };
 const createdTime = (job) => Date.parse(job.createdAt) || 0;
-/** 先删失败/取消及一天前的待校对任务，再按创建时间只留最新 MAX_JOBS 条。 */
+const filenames = new Map(assetIndex.map((asset) => [asset.id, asset.filename]));
+/** 只接受 /outputs/ 下的单层文件名，避免用记录里的地址探测 out/ 之外的路径。 */
+const outputName = (url) => {
+  if (typeof url !== 'string' || !url.startsWith('/outputs/')) return '';
+  try {
+    const name = decodeURIComponent(url.slice('/outputs/'.length));
+    if (!name || name.includes('..') || /[/\\\x00-\x1f]/.test(name) || path.basename(name) !== name)
+      return '';
+    return name;
+  } catch {
+    return '';
+  }
+};
+/** 素材、归一化 WAV 是任何状态任务的前置依赖；已完成的任务还必须有成片视频。 */
+function missingReason(job) {
+  const assetName = filenames.get(job.assetId);
+  if (
+    typeof assetName !== 'string' ||
+    !/^[\w.-]+$/.test(assetName) ||
+    !existsSync(path.join(uploads, assetName))
+  )
+    return '素材丢失';
+  if (
+    typeof job.id !== 'string' ||
+    !/^[\w.-]+$/.test(job.id) ||
+    !existsSync(path.join(uploads, job.id + '.wav'))
+  )
+    return '音频 WAV 丢失';
+  if (job.status === 'done') {
+    const name = outputName(job.output);
+    if (!name.endsWith('.mp4') || !existsSync(path.join(out, name))) return '已完成但成片丢失';
+  }
+  return '';
+}
+/** 先删依赖文件丢失的任务、失败/取消及一天前的待校对任务，再按创建时间只留最新 MAX_JOBS 条。 */
 function planJobs(list, now = Date.now()) {
   const cutoff = now - DAY_MS;
   const removed = new Map();
   const remaining = [];
   for (const job of list) {
-    if (job.status === 'error' || job.status === 'cancelled') removed.set(job, '失败/取消');
+    const missing = missingReason(job);
+    if (missing) removed.set(job, missing);
+    else if (job.status === 'error' || job.status === 'cancelled') removed.set(job, '失败/取消');
     else if (job.status === 'awaiting-review' && createdTime(job) < cutoff)
       removed.set(job, '一天前的待校对');
     else remaining.push(job);
@@ -155,7 +192,6 @@ if (targets.includes('jobs')) {
 const protectedUploads = new Set(['demo.wav']);
 const protectedOutputs = new Set();
 if (!all && targets.some((target) => target === 'uploads' || target === 'outputs')) {
-  const filenames = new Map(assetIndex.map((asset) => [asset.id, asset.filename]));
   for (const job of jobs) {
     const filename = filenames.get(job.assetId);
     if (filename) protectedUploads.add(filename);

@@ -15,12 +15,40 @@ const files = [
 let sandbox = '',
   script = '',
   out = '';
+const uploads = () => path.join(sandbox, '.data', 'uploads');
+const jobsFile = () => path.join(sandbox, '.data', 'jobs.json');
+type FixtureJob = {
+  id: string;
+  assetId: string;
+  name: string;
+  status: string;
+  createdAt: string;
+  settings: object;
+  output: string;
+};
+const fixtureJob = (id: string, status: string, extra: Partial<FixtureJob> = {}): FixtureJob => ({
+  id,
+  assetId: id,
+  name: id + '.ogg',
+  status,
+  createdAt: new Date().toISOString(),
+  settings: {},
+  output: '/outputs/' + id + '.mp4',
+  ...extra,
+});
+async function writeJobs(list: FixtureJob[]) {
+  await writeFile(jobsFile(), JSON.stringify(list));
+  await writeFile(
+    path.join(sandbox, '.data', 'assets.json'),
+    JSON.stringify(list.map((job) => ({ id: job.id, filename: job.name }))),
+  );
+}
 beforeEach(async () => {
   await mkdir(path.join(ROOT, '.cache'), { recursive: true });
   sandbox = await mkdtemp(path.join(ROOT, '.cache', 'cleanup-test-'));
   await Promise.all([
     mkdir(path.join(sandbox, 'scripts')),
-    mkdir(path.join(sandbox, '.data')),
+    mkdir(path.join(sandbox, '.data', 'uploads'), { recursive: true }),
     mkdir(path.join(sandbox, 'out')),
   ]);
   script = path.join(sandbox, 'scripts', 'cleanup.mjs');
@@ -84,5 +112,55 @@ describe('退出清理与译文字幕关联', () => {
     expect(remaining).toContain(name);
     expect(remaining).toContain(translatedName);
     expect(remaining).not.toContain('a.zh.local-llm.srt');
+  });
+});
+describe('任务清理与依赖文件', () => {
+  const remainingIds = async () =>
+    (JSON.parse(await readFile(jobsFile(), 'utf8')) as FixtureJob[]).map((job) => job.id);
+
+  it('任何状态下素材或音频 WAV 丢失的任务都会被删除', async () => {
+    const list = [
+      fixtureJob('missing-asset', 'pending'),
+      fixtureJob('missing-wav', 'awaiting-review'),
+      fixtureJob('kept', 'ready'),
+    ];
+    await writeJobs(list);
+    await writeFile(path.join(uploads(), 'missing-wav.ogg'), 'audio');
+    await writeFile(path.join(uploads(), 'kept.ogg'), 'audio');
+    await writeFile(path.join(uploads(), 'kept.wav'), 'wav');
+    const preview = await exec(process.execPath, [script, '--jobs'], { cwd: sandbox });
+    expect(preview.stdout).toContain('素材丢失 1 条');
+    expect(preview.stdout).toContain('音频 WAV 丢失 1 条');
+    expect(await remainingIds()).toEqual(['missing-asset', 'missing-wav', 'kept']);
+    const applied = await exec(process.execPath, [script, '--jobs', '--apply'], { cwd: sandbox });
+    expect(applied.stdout).toContain('删除 2 条');
+    expect(await remainingIds()).toEqual(['kept']);
+  });
+
+  it('已完成但成片视频丢失的任务会被删除，成片存在的保留', async () => {
+    const list = [
+      fixtureJob('no-video', 'done'),
+      fixtureJob('with-video', 'done'),
+      fixtureJob('rendering', 'rendering'),
+    ];
+    await writeJobs(list);
+    for (const job of list) {
+      await writeFile(path.join(uploads(), job.name), 'audio');
+      await writeFile(path.join(uploads(), job.id + '.wav'), 'wav');
+    }
+    await writeFile(path.join(out, 'with-video.mp4'), 'video');
+    const applied = await exec(process.execPath, [script, '--jobs', '--apply'], { cwd: sandbox });
+    expect(applied.stdout).toContain('已完成但成片丢失 1 条');
+    expect(await remainingIds()).toEqual(['with-video', 'rendering']);
+  });
+
+  it('assets.json 中无对应记录的素材按丢失处理', async () => {
+    await writeJobs([fixtureJob('orphan', 'done')]);
+    await writeFile(path.join(sandbox, '.data', 'assets.json'), JSON.stringify([]));
+    await writeFile(path.join(uploads(), 'orphan.ogg'), 'audio');
+    await writeFile(path.join(uploads(), 'orphan.wav'), 'wav');
+    await writeFile(path.join(out, 'orphan.mp4'), 'video');
+    await exec(process.execPath, [script, '--jobs', '--apply'], { cwd: sandbox });
+    expect(await remainingIds()).toEqual([]);
   });
 });
