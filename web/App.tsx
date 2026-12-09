@@ -23,6 +23,7 @@ import type { Asset } from '../server/assets';
 import type { Job } from '../server/batch';
 import type { MergeRecord } from '../server/merge';
 import { api, uploadFiles } from './api';
+import { loadNameMap, mappedTitle, stemName } from './name-map';
 import { canSaveAs, fileNameFromUrl, saveAs } from './save-file';
 import {
   jobLabels,
@@ -268,11 +269,12 @@ export function App() {
     try {
       const result = await uploadFiles(files, setProgress);
       if (target === 'audio') {
+        const nameMap = await loadNameMap();
         setPendingFiles((old) => [
           ...old,
           ...result.assets
             .filter((asset) => asset.kind === 'audio')
-            .map((asset) => ({ ...asset, title: '' })),
+            .map((asset) => ({ ...asset, title: mappedTitle(nameMap, asset.name) })),
         ]);
         if (result.assets.some((asset) => asset.kind === 'image'))
           inform('图片请在画面设置中上传。');
@@ -295,7 +297,7 @@ export function App() {
         settings: formSchema.parse(batchSettings),
         files: pendingFiles.map((asset) => ({
           assetId: asset.id,
-          title: asset.title || batchSettings.title || asset.name.replace(/\.[^.]+$/, ''),
+          title: asset.title || batchSettings.title || stemName(asset.name),
         })),
       });
       setPendingFiles([]);
