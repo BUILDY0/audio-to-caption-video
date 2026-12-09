@@ -165,6 +165,27 @@ describe('local LLM dropped-cue retries', () => {
     );
     return () => calls;
   };
+  const stubReply = (reply: (chunk: string[], call: number) => unknown) => {
+    let calls = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: unknown, init: { body: string }) => {
+        const body = JSON.parse(init.body);
+        const content = body.messages[1].content as string;
+        const chunk = JSON.parse(content.match(/\[[\s\S]*\]\s*$/)![0]) as string[];
+        calls++;
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            choices: [{ message: { content: JSON.stringify(reply(chunk, calls)) } }],
+          }),
+          text: async () => '',
+        };
+      }),
+    );
+    return () => calls;
+  };
 
   it('splits the batch and keeps the exact 1:1 order when a cue is dropped', async () => {
     process.env.ACV_LOCAL_LLM_URL = 'http://127.0.0.1:1/v1/chat/completions';
@@ -173,6 +194,27 @@ describe('local LLM dropped-cue retries', () => {
     const texts = Array.from({ length: 25 }, (_, index) => 'L' + index);
     expect(await translateWithLocalLlm(texts, 'zh')).toEqual(texts.map((text) => '译:' + text));
     expect(calls()).toBeGreaterThan(3);
+  });
+
+  it('splits down to a single cue when the model keeps merging neighbouring lines', async () => {
+    process.env.ACV_LOCAL_LLM_URL = 'http://127.0.0.1:1/v1/chat/completions';
+    process.env.ACV_LOCAL_LLM_MODEL = 'test-model';
+    const calls = stubReply((chunk) =>
+      chunk.length > 1 ? ['译:' + chunk.join(' ')] : chunk.map((text) => '译:' + text),
+    );
+    const texts = Array.from({ length: 12 }, (_, index) => 'L' + index);
+    expect(await translateWithLocalLlm(texts, 'zh')).toEqual(texts.map((text) => '译:' + text));
+    expect(calls()).toBeGreaterThan(12);
+  });
+
+  it('retries a single cue when the model returns an empty translation', async () => {
+    process.env.ACV_LOCAL_LLM_URL = 'http://127.0.0.1:1/v1/chat/completions';
+    process.env.ACV_LOCAL_LLM_MODEL = 'test-model';
+    const calls = stubReply((chunk, call) =>
+      call === 1 ? ['  '] : chunk.map((text) => '译:' + text),
+    );
+    expect(await translateWithLocalLlm(['A'], 'zh')).toEqual(['译:A']);
+    expect(calls()).toBe(2);
   });
 
   it('reports a clear error when split retries still cannot align', async () => {

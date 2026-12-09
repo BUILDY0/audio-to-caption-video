@@ -7,7 +7,9 @@ const DEFAULT_URL = 'http://127.0.0.1:11434/v1/chat/completions';
 const DEFAULT_MODEL = 'qwen3:4b-instruct-2507-q4_K_M';
 const BATCH_SIZE = 12;
 const CONTEXT_LINES = 3;
-const MAX_SPLIT_DEPTH = 3;
+// A 12-cue batch halves to 6 → 3 → 2 → 1, so retries must reach a single cue.
+const MAX_SPLIT_DEPTH = Math.ceil(Math.log2(BATCH_SIZE)) + 1;
+const SINGLE_CUE_ATTEMPTS = 3;
 const MAX_SEGMENTS = 800;
 const MAX_CHARS = 100000;
 
@@ -46,7 +48,7 @@ export function buildLocalLlmMessages(
   const system = [
     `你是专业字幕翻译。把输入的字幕原文数组逐条翻译成${translationLanguageLabel(target)}。`,
     '要求：返回与输入等长、顺序一致的 JSON 字符串数组，如 ["译文1","译文2"]；',
-    '不合并、不拆分、不增删条目；每条保持单行，适合字幕显示；',
+    '不合并、不拆分、不增删条目；短句和重复句也要逐条对应；每条保持单行，适合字幕显示；',
     '语气自然口语化，保留数字、专有名词和原有含义，不要解释、不要加注释。',
     options.glossary ? '术语对照（优先遵守）：' + options.glossary : '',
   ]
@@ -148,7 +150,11 @@ async function requestTranslations(
   return parseTranslationArray(content);
 }
 
-/** Small models sometimes drop a cue; split and retranslate instead of breaking the timeline. */
+/** Whitespace-only translations would be rejected later by applyTranslations. */
+const aligns = (list: string[], chunk: string[]) =>
+  list.length === chunk.length && list.every((text) => text.trim().length > 0);
+
+/** Small models merge or drop cues; retry, then split down to a single cue to keep the timeline. */
 async function translateChunk(
   chunk: string[],
   target: TranslationLanguage,
@@ -156,8 +162,12 @@ async function translateChunk(
   config: RequestConfig,
   depth = 0,
 ): Promise<string[]> {
-  const list = await requestTranslations(chunk, target, options, config);
-  if (list.length === chunk.length) return list;
+  const attempts = chunk.length === 1 ? SINGLE_CUE_ATTEMPTS : 1;
+  let list: string[] = [];
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    list = await requestTranslations(chunk, target, options, config);
+    if (aligns(list, chunk)) return list;
+  }
   if (chunk.length > 1 && depth < MAX_SPLIT_DEPTH) {
     const half = Math.ceil(chunk.length / 2);
     const firstChunk = chunk.slice(0, half);
