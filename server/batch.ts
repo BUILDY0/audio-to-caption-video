@@ -59,7 +59,8 @@ export type Job = {
   error?: string;
   output?: string;
   srt?: string;
-  translations?: JobTranslation[];
+  /** 一个任务只关联最新生成的一份译文字幕，不区分翻译后端。 */
+  translation?: JobTranslation;
   createdAt: string;
   stem: string;
   outputStale?: boolean;
@@ -68,6 +69,13 @@ export type Job = {
   transcriptionConfig?: Pick<FormSettings, 'backend' | 'modelId' | 'language' | 'speechStartSec'>;
 };
 const transcriptionKeys = ['backend', 'modelId', 'language', 'speechStartSec'] as const;
+const runningStatuses: JobStatus[] = [
+  'pending',
+  'normalizing',
+  'transcribing',
+  'render-pending',
+  'rendering',
+];
 function getTranscriptionConfig(settings: FormSettings) {
   return {
     backend: settings.backend,
@@ -85,6 +93,7 @@ function validateSettings(settings: FormSettings) {
     throw new Error('当前 .en 模型只支持英语，请选择多语言模型');
 }
 const queueServices = {
+  getTranslator,
   getAsset,
   safeOutputName,
   normalizeAudio,
@@ -113,6 +122,16 @@ export class BatchQueue extends EventEmitter {
       this.jobs = JSON.parse(await this.services.readFile(path.join(DATA, 'jobs.json'), 'utf8'));
       for (const job of this.jobs) {
         job.settings = formSchema.parse(job.settings);
+        // 旧版按「语言 + 后端」保留多份译文；升级后以最新生成的一份为准。
+        const legacy = job as Job & { translations?: JobTranslation[] };
+        if (!job.translation && Array.isArray(legacy.translations)) {
+          const latest = [...legacy.translations]
+            .filter((item) => item && typeof item.url === 'string')
+            .sort((a, b) => (a.createdAt ?? '').localeCompare(b.createdAt ?? ''))
+            .at(-1);
+          if (latest) job.translation = latest;
+          delete legacy.translations;
+        }
         if (job.props) {
           job.props = videoPropsSchema.parse(job.props);
           job.transcriptionConfig ??= getTranscriptionConfig(job.settings);
@@ -196,12 +215,11 @@ export class BatchQueue extends EventEmitter {
   /** Saves a translated SRT only: job.props.lines and the rendered video stay untouched. */
   async translate(id: string, language: string, backend: TranslationBackend = 'deepl') {
     if (!isTranslationLanguage(language)) throw new Error('不支持的目标语言：' + language);
-    const translator = getTranslator(backend);
+    const translator = this.services.getTranslator(backend);
     const job = this.get(id);
     if (!job.props?.lines.length) throw new Error('任务还没有字幕，转录完成后才能翻译');
-    const guard = id + ':' + backend + ':' + language;
-    if (this.translating.has(guard)) throw new Error('该后端的译文正在生成，请稍候');
-    this.translating.add(guard);
+    if (this.translating.has(id)) throw new Error('该任务的译文正在生成，请稍候');
+    this.translating.add(id);
     try {
       const lines = job.props.lines;
       const translated = applyTranslations(
@@ -212,22 +230,35 @@ export class BatchQueue extends EventEmitter {
         ),
         job.props.durationMs,
       );
+      // 后端仍参与文件名，避免重新生成时覆盖同一任务的上一份关联译文；旧文件退出时按引用清理。
       const file = `${job.stem}.${language}.${backend}.srt`;
       await this.services.writeFile(path.join(OUT, file), toSrt(translated), 'utf8');
       const url = '/outputs/' + encodeURIComponent(file);
       const entry: JobTranslation = { language, url, backend, createdAt: new Date().toISOString() };
-      this.update(job, {
-        translations: [
-          ...(job.translations ?? []).filter(
-            (item) => !(item.language === language && (item.backend ?? 'deepl') === backend),
-          ),
-          entry,
-        ],
-      });
+      this.update(job, { translation: entry });
       return { language, url, backend };
     } finally {
-      this.translating.delete(guard);
+      this.translating.delete(id);
     }
+  }
+  /** 批量翻译逐个生成，单个任务失败不影响其余任务；新译文始终是任务唯一关联的译文。 */
+  async translateMany(ids: string[], language: string, backend: TranslationBackend = 'deepl') {
+    if (!isTranslationLanguage(language)) throw new Error('不支持的目标语言：' + language);
+    const results: {
+      id: string;
+      language: string;
+      url: string;
+      backend: TranslationBackend;
+    }[] = [];
+    const errors: { id: string; error: string }[] = [];
+    for (const id of ids) {
+      try {
+        results.push({ id, ...(await this.translate(id, language, backend)) });
+      } catch (e) {
+        errors.push({ id, error: e instanceof Error ? e.message : String(e) });
+      }
+    }
+    return { results, errors };
   }
 
   originalSegments(id: string) {
@@ -329,6 +360,43 @@ export class BatchQueue extends EventEmitter {
     this.update(job, { status: 'cancelled', stage: '已取消' });
     this.pump();
     return job;
+  }
+  /** 批量任务调度：ids 省略时作用于全部任务；单个任务失败不影响其余任务。 */
+  batchAction(action: 'cancel' | 'start' | 'delete', ids?: string[]) {
+    const errors: { id: string; error: string }[] = [];
+    const targets: Job[] = [];
+    for (const id of ids ?? this.jobs.map((job) => job.id)) {
+      try {
+        targets.push(this.get(id));
+      } catch (e) {
+        errors.push({ id, error: e instanceof Error ? e.message : String(e) });
+      }
+    }
+    let changed = 0;
+    for (const job of targets) {
+      try {
+        if (action === 'cancel') {
+          if (
+            runningStatuses.includes(job.status) ||
+            ['ready', 'awaiting-review'].includes(job.status)
+          ) {
+            this.cancel(job.id);
+            changed++;
+          }
+        } else if (action === 'start') {
+          if (runningStatuses.includes(job.status) || job.status === 'done') continue;
+          if (job.status === 'awaiting-review' && job.props) this.approve(job.id, job.props.lines);
+          else this.retry(job.id);
+          changed++;
+        } else {
+          this.remove(job.id);
+          changed++;
+        }
+      } catch (e) {
+        errors.push({ id: job.id, error: e instanceof Error ? e.message : String(e) });
+      }
+    }
+    return { changed, errors };
   }
   /** 删除任务记录：先中止进行中的计算，再移出队列并落盘；产物文件由清理脚本按引用回收。 */
   remove(id: string) {

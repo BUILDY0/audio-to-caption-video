@@ -100,6 +100,8 @@ describe('视频合并顺序与参数', () => {
     expect(lines[2]).toContain('/out/b.mp4');
     expect(record.sources.map((source) => source.id)).toEqual(['c', 'a', 'b']);
     expect(record.durationMs).toBe(35750);
+    // 合并字幕沿用同一组实测时长，保证字幕与成片时间轴一致。
+    expect(record.sourceDurations).toEqual([5250, 10500, 20000]);
     expect(record.bytes).toBe(2048);
     expect(record.name).toMatch(/^c-merge-\d{8}-\d{6}\.mp4$/);
     expect(record.output).toBe('/outputs/' + encodeURIComponent(record.name));

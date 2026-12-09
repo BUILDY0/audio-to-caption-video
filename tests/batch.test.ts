@@ -1,4 +1,5 @@
-import { BatchQueue } from '../server/batch';
+import type { readFile as readFileType } from 'node:fs/promises';
+import { BatchQueue, type Job } from '../server/batch';
 import { defaultForm } from '../src/schema';
 const until = async (check: () => boolean) => {
   for (let i = 0; i < 100; i++) {
@@ -393,5 +394,120 @@ describe('任务展示用的计时与模型字段', () => {
     expect(job.modelUsed).toBe('tiny.en');
     expect(job.transcriptionMs).toBeGreaterThanOrEqual(0);
     expect(job.renderMs).toBeGreaterThanOrEqual(0);
+  });
+});
+
+describe('任务只关联一份译文字幕', () => {
+  const ready = async (queue: BatchQueue) => {
+    const [job] = queue.submit({
+      files: [{ assetId: 'a' }],
+      settings: { ...defaultForm, review: false },
+    });
+    await until(() => job.status === 'done');
+    return job;
+  };
+  const translationQueue = () => {
+    const files: string[] = [];
+    const queue = createQueue({
+      getTranslator: () => ({
+        id: 'deepl',
+        translate: async (texts: string[]) => texts.map(() => '译文'),
+      }),
+      writeFile: async (file) => {
+        files.push(String(file));
+      },
+    });
+    return { queue, files };
+  };
+  it('新译文覆盖关联，不区分本地或联网翻译', async () => {
+    const { queue, files } = translationQueue();
+    const job = await ready(queue);
+    await queue.translate(job.id, 'zh', 'deepl');
+    expect(job.translation?.language).toBe('zh');
+    expect(job.translation?.backend).toBe('deepl');
+    const first = job.translation?.url;
+    await queue.translate(job.id, 'en', 'local-llm');
+    expect(job.translation?.language).toBe('en');
+    expect(job.translation?.backend).toBe('local-llm');
+    expect(job.translation?.url).toBe(
+      '/outputs/' + encodeURIComponent(job.stem + '.en.local-llm.srt'),
+    );
+    expect(job.translation?.url).not.toBe(first);
+    expect((job as Job & { translations?: unknown }).translations).toBeUndefined();
+    expect(files.some((file) => file.endsWith('.zh.deepl.srt'))).toBe(true);
+    expect(files.some((file) => file.endsWith('.en.local-llm.srt'))).toBe(true);
+    expect(job.props?.lines[0].text).toBe('original');
+  });
+  it('批量翻译逐个生成，单个失败不影响其余任务', async () => {
+    const { queue } = translationQueue();
+    const job = await ready(queue);
+    const result = await queue.translateMany([job.id, 'missing'], 'ja');
+    expect(result.results).toHaveLength(1);
+    expect(result.results[0].id).toBe(job.id);
+    expect(result.errors[0].error).toContain('任务不存在');
+    expect(job.translation?.language).toBe('ja');
+  });
+  it('加载旧版多后端译文时只保留最新一份', async () => {
+    const legacy = [
+      {
+        id: 'old',
+        assetId: 'a',
+        name: 'a.ogg',
+        title: '旧任务',
+        status: 'done',
+        progress: 100,
+        stage: '',
+        settings: defaultForm,
+        createdAt: '2026-01-01T00:00:00.000Z',
+        stem: 'old',
+        translations: [
+          {
+            language: 'zh',
+            url: '/outputs/old.zh.deepl.srt',
+            backend: 'deepl',
+            createdAt: '2026-01-01',
+          },
+          {
+            language: 'en',
+            url: '/outputs/old.en.local-llm.srt',
+            backend: 'local-llm',
+            createdAt: '2026-02-01',
+          },
+        ],
+      },
+    ];
+    const queue = createQueue({
+      readFile: (async () => JSON.stringify(legacy)) as unknown as typeof readFileType,
+    });
+    await queue.load();
+    expect(queue.jobs[0].translation?.url).toBe('/outputs/old.en.local-llm.srt');
+    expect((queue.jobs[0] as Job & { translations?: unknown }).translations).toBeUndefined();
+  });
+});
+describe('批量任务调度', () => {
+  it('按勾选取消、开始、删除，省略 ids 时作用于全部任务', async () => {
+    const queue = createQueue();
+    const jobs = queue.submit({
+      files: [{ assetId: 'a' }, { assetId: 'b' }, { assetId: 'c' }],
+      settings: defaultForm,
+    });
+    await until(() => jobs.every((job) => job.status === 'awaiting-review'));
+    expect(queue.batchAction('cancel', [jobs[0].id]).changed).toBe(1);
+    expect(jobs[0].status).toBe('cancelled');
+    expect(jobs[1].status).toBe('awaiting-review');
+    expect(queue.batchAction('start', [jobs[0].id, jobs[1].id]).changed).toBe(2);
+    await until(() => jobs[0].status === 'done' && jobs[1].status === 'done');
+    expect(queue.batchAction('delete', [jobs[2].id]).changed).toBe(1);
+    expect(queue.jobs).toHaveLength(2);
+    expect(queue.batchAction('cancel').changed).toBe(0);
+    expect(queue.batchAction('delete').changed).toBe(2);
+    expect(queue.jobs).toHaveLength(0);
+  });
+  it('未知任务 id 记入失败列表而不是中断整批', () => {
+    const queue = createQueue();
+    const [job] = queue.submit({ files: [{ assetId: 'a' }], settings: defaultForm });
+    const result = queue.batchAction('cancel', [job.id, 'missing']);
+    expect(result.changed).toBe(1);
+    expect(result.errors).toEqual([{ id: 'missing', error: '任务不存在' }]);
   });
 });

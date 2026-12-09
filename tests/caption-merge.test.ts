@@ -1,0 +1,219 @@
+import path from 'node:path';
+import { readFileSync } from 'node:fs';
+import type {
+  stat as statType,
+  readFile as readFileType,
+  writeFile as writeFileType,
+  rename as renameType,
+  rm as rmType,
+} from 'node:fs/promises';
+import type { runProcess as runProcessType } from '../server/process';
+import {
+  CAPTION_MERGE_NAME,
+  CaptionMergeManager,
+  captionMergeFilename,
+  concatCaptions,
+} from '../server/caption-merge';
+import { defaultForm, videoPropsSchema, type Caption } from '../src/schema';
+import { srtTimestamp } from '../src/caption-utils';
+import type { Job } from '../server/batch';
+import { ROOT } from '../server/paths';
+
+const job = (id: string, durationMs: number, lines: Caption[]): Job => ({
+  id,
+  assetId: id,
+  name: id + '.ogg',
+  title: '标题 ' + id,
+  status: 'done',
+  progress: 100,
+  stage: '',
+  settings: defaultForm,
+  props: videoPropsSchema.parse({ audioSrc: '/media/' + id + '.wav', durationMs, lines }),
+  output: '/outputs/' + id + '.mp4',
+  createdAt: '',
+  stem: id,
+});
+const jobs = [
+  job('a', 1000, [
+    { text: 'A1', startMs: 0, endMs: 500 },
+    { text: 'A2', startMs: 500, endMs: 1000 },
+  ]),
+  job('b', 2000, [
+    { text: 'B1', startMs: 0, endMs: 1000 },
+    { text: 'B2', startMs: 1000, endMs: 2000 },
+  ]),
+  job('c', 1000, []),
+];
+// 成片实测时长比音频时长略长，模拟 concat demuxer 的真实偏移。
+const videoDurations: Record<string, number> = { a: 1100, b: 2100, c: 1050 };
+function harness(
+  translate?: (texts: string[]) => Promise<string[]>,
+  stored?: unknown,
+  durations: Record<string, number> = videoDurations,
+) {
+  const written = new Map<string, string>();
+  const removed: string[] = [];
+  const probes: string[] = [];
+  const manager = new CaptionMergeManager({
+    getTranslator: () => ({
+      id: 'deepl',
+      translate: async (texts: string[]) =>
+        translate ? translate(texts) : texts.map((_, index) => '译文' + (index + 1)),
+    }),
+    ffprobe: () => 'ffprobe.exe',
+    run: (async (_command: string, args: string[]) => {
+      const name = path.basename(args[args.length - 1]);
+      probes.push(name);
+      const duration = durations[name.replace(/\.mp4$/, '')];
+      if (duration === undefined) throw new Error('未预期的探测文件');
+      return JSON.stringify({ format: { duration: duration / 1000 } });
+    }) as typeof runProcessType,
+    stat: (async () => ({})) as unknown as typeof statType,
+    readFile: (async () => {
+      if (stored !== undefined) return JSON.stringify(stored);
+      throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+    }) as unknown as typeof readFileType,
+    writeFile: (async (file: string, data: string) => {
+      written.set(path.basename(String(file)), String(data));
+    }) as unknown as typeof writeFileType,
+    rename: (async () => {}) as unknown as typeof renameType,
+    rm: (async (file: string) => {
+      removed.push(path.basename(String(file)));
+    }) as unknown as typeof rmType,
+  });
+  return { manager, written, removed, probes };
+}
+const srtFiles = (h: ReturnType<typeof harness>) =>
+  [...h.written.keys()].filter((name) => name.endsWith('.srt'));
+
+describe('合并字幕的文本顺序与成片时间轴偏移', () => {
+  it('文本按 ids 顺序追加，时间轴按成片实测时长累计偏移', () => {
+    const result = concatCaptions(['b', 'a'], jobs, [2100, 1100]);
+    expect(result.lines.map((line) => line.text)).toEqual(['B1', 'B2', 'A1', 'A2']);
+    expect(result.lines.map((line) => [line.startMs, line.endMs])).toEqual([
+      [0, 1000],
+      [1000, 2000],
+      [2100, 2600],
+      [2600, 3100],
+    ]);
+    expect(result.durationMs).toBe(3200);
+    expect(result.sources.map((source) => [source.id, source.startMs, source.durationMs])).toEqual([
+      ['b', 0, 2100],
+      ['a', 2100, 1100],
+    ]);
+    expect(jobs[0].props!.lines.map((line) => line.startMs)).toEqual([0, 500]);
+  });
+  it('拒绝没有字幕、时长数量不匹配或无效时长的输入', () => {
+    expect(() => concatCaptions(['a', 'c'], jobs, [1100, 1050])).toThrow('还没有字幕');
+    expect(() => concatCaptions(['a', 'missing'], jobs, [1100, 1050])).toThrow('还没有字幕');
+    expect(() => concatCaptions(['a', 'b'], jobs, [1100])).toThrow('时长数量');
+    expect(() => concatCaptions(['a', 'b'], jobs, [1100, 0])).toThrow('成片时长');
+    expect(jobs[0].props!.lines[1].text).toBe('A2');
+  });
+});
+describe('合并字幕记录', () => {
+  it('逐个成片 ffprobe 后写出 SRT 与可选译文，译文沿用成片时间轴', async () => {
+    const h = harness();
+    const { merge, warning } = await h.manager.create(['a', 'b'], jobs, {
+      targetLanguage: 'zh',
+      backend: 'deepl',
+    });
+    expect(warning).toBe('');
+    expect(h.probes).toEqual(['a.mp4', 'b.mp4']);
+    expect(merge.name).toMatch(/^a-captions-\d{8}-\d{6}\.srt$/);
+    expect(merge.output).toBe('/outputs/' + encodeURIComponent(merge.name));
+    expect(merge.lines).toBe(4);
+    expect(merge.durationMs).toBe(3200);
+    expect(merge.sources.map((source) => source.startMs)).toEqual([0, 1100]);
+    expect(merge.translation?.url).toMatch(/^\/outputs\/a-captions-\d{8}-\d{6}\.zh\.deepl\.srt$/);
+    expect(h.manager.merges[0]).toBe(merge);
+    expect(srtFiles(h)).toHaveLength(2);
+    const merged = h.written.get(merge.name)!;
+    expect(merged).toContain('A1');
+    expect(merged).toContain('B2');
+    expect(merged).toContain(srtTimestamp(1100) + ' --> ' + srtTimestamp(2100));
+    const translated = h.written.get(decodeURIComponent(merge.translation!.url.split('/').pop()!))!;
+    expect(translated).toContain('译文4');
+    expect(translated).toContain(srtTimestamp(2100) + ' --> ' + srtTimestamp(3100));
+  });
+  it('传入合并成片的实测时长时不再探测，并绑定 mergeId', async () => {
+    const h = harness();
+    const { merge } = await h.manager.create(['a', 'b'], jobs, undefined, {
+      mergeId: 'merge-1',
+      durations: [1100, 2100],
+    });
+    expect(h.probes).toEqual([]);
+    expect(merge.mergeId).toBe('merge-1');
+    expect(merge.durationMs).toBe(3200);
+  });
+  it('没有成片或时长无法读取时拒绝，保证字幕服务成片', async () => {
+    const noVideo = harness();
+    const jobsWithoutVideo = jobs.map((item) => ({ ...item, output: undefined }));
+    await expect(noVideo.manager.create(['a', 'b'], jobsWithoutVideo)).rejects.toThrow(
+      '请先合成视频',
+    );
+    const bad = harness(undefined, undefined, { a: 0, b: 2100 });
+    await expect(bad.manager.create(['a', 'b'], jobs)).rejects.toThrow('无法读取成片时长');
+  });
+  it('翻译失败不影响合并字幕，返回 warning', async () => {
+    const h = harness(async () => {
+      throw new Error('后端离线');
+    });
+    const { merge, warning } = await h.manager.create(['a', 'b'], jobs, {
+      targetLanguage: 'en',
+      backend: 'local-llm',
+    });
+    expect(merge.translation).toBeUndefined();
+    expect(warning).toContain('后端离线');
+    expect(srtFiles(h)).toEqual([merge.name]);
+  });
+  it('拒绝重复、不足两个、超过十个与无效语言', async () => {
+    const h = harness();
+    await expect(h.manager.create(['a', 'a'], jobs)).rejects.toThrow('重复');
+    await expect(h.manager.create(['a'], jobs)).rejects.toThrow('至少选择两个');
+    await expect(h.manager.create(Array(11).fill('a'), jobs)).rejects.toThrow('最多合并 10');
+    await expect(
+      h.manager.create(['a', 'b'], jobs, { targetLanguage: 'zz', backend: 'deepl' }),
+    ).rejects.toThrow('不支持的目标语言');
+    expect(h.manager.merges).toHaveLength(0);
+  });
+  it('删除记录时移除合并字幕与译文两个文件', async () => {
+    const h = harness();
+    const { merge } = await h.manager.create(['a', 'b'], jobs, {
+      targetLanguage: 'ja',
+      backend: 'deepl',
+    });
+    await h.manager.remove(merge.id);
+    expect(h.manager.merges).toHaveLength(0);
+    expect(h.removed).toContain(merge.name);
+    expect(h.removed).toContain(decodeURIComponent(merge.translation!.url.split('/').pop()!));
+  });
+  it('产名规则与清理脚本共用同一正则，且只接受单层文件名', () => {
+    expect(CAPTION_MERGE_NAME.test('a-captions-20261209-120000.srt')).toBe(true);
+    expect(CAPTION_MERGE_NAME.test('a-captions-20261209-120000.zh.deepl.srt')).toBe(true);
+    expect(CAPTION_MERGE_NAME.test('a.srt')).toBe(false);
+    expect(CAPTION_MERGE_NAME.test('../a-captions-20261209-120000.srt')).toBe(false);
+    expect(readFileSync(path.join(ROOT, 'scripts/cleanup.mjs'), 'utf8')).toContain(
+      CAPTION_MERGE_NAME.source,
+    );
+    expect(captionMergeFilename('/outputs/a-captions-20261209-120000.srt')).toBe(
+      'a-captions-20261209-120000.srt',
+    );
+    expect(() => captionMergeFilename('/outputs/../jobs.json')).toThrow();
+    expect(() => captionMergeFilename('http://elsewhere/a.srt')).toThrow();
+    expect(() => captionMergeFilename('/outputs/sub/a-captions-20261209-120000.srt')).toThrow();
+  });
+  it('加载时丢弃无效记录', async () => {
+    const valid = {
+      id: 'valid',
+      name: 'a-captions-20261209-120000.srt',
+      output: '/outputs/a-captions-20261209-120000.srt',
+      sources: [],
+      lines: 4,
+      durationMs: 3200,
+    };
+    const h = harness(undefined, [valid, { ...valid, name: 'bad.srt' }, null]);
+    await h.manager.load();
+    expect(h.manager.merges).toEqual([valid]);
+  });
+});

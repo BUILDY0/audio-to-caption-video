@@ -9,7 +9,8 @@ import { ROOT, UPLOADS, PRESETS, OUT, initPaths } from './paths';
 import { loadAssets, saveUpload } from './assets';
 import { loadPresetAssets, queuePresetSave } from './presets';
 import { batchQueue } from './batch';
-import { mergeManager } from './merge';
+import { mergeManager, type MergeRecord } from './merge';
+import { captionMergeManager, type CaptionMergeRecord } from './caption-merge';
 import { probeTranslators } from './translate';
 import { studioManager } from './studio';
 import { modelManager } from './models/manager';
@@ -34,7 +35,32 @@ const presetAssetSchema = z.object({
   replace: z.array(z.string().max(500)).max(1000).default([]),
 });
 // ids are the play order: the first selected video plays first.
-const mergeSchema = z.object({ ids: z.array(z.string().min(1).max(100)).min(2).max(10) });
+const mergeIds = z.array(z.string().min(1).max(100)).min(2).max(10);
+const translateOption = z.object({
+  targetLanguage: z.string().max(20),
+  backend: z.enum(['deepl', 'local-llm']).default('deepl'),
+});
+// 成片优先：勾选后先创建合并成片，再用同一套成片时长生成字幕。
+const captionOptions = z.object({ translate: translateOption.optional() });
+const mergeSchema = z.object({ ids: mergeIds, captions: captionOptions.optional() });
+const mergeGroupsSchema = z.object({
+  groups: z.array(mergeIds).min(1).max(50),
+  captions: captionOptions.optional(),
+});
+const jobActionSchema = z.object({
+  action: z.enum(['cancel', 'start', 'delete']),
+  ids: z.array(z.string().min(1).max(100)).max(100).optional(),
+});
+const translateBatchSchema = z.object({
+  ids: z.array(z.string().min(1).max(100)).min(1).max(100),
+  targetLanguage: z.string().max(20),
+  backend: z.enum(['deepl', 'local-llm']).default('deepl'),
+});
+const captionMergeSchema = z.object({
+  ids: mergeIds,
+  translate: translateOption.optional(),
+  mergeId: z.string().max(100).optional(),
+});
 export async function buildApp() {
   // Node 22 loads local credentials without a dependency; existing env vars take precedence.
   for (const name of ['.env.local', '.env']) {
@@ -47,6 +73,7 @@ export async function buildApp() {
   await loadPresetAssets();
   await batchQueue.load();
   await mergeManager.load();
+  await captionMergeManager.load();
   await ensureDemo();
   const app = Fastify({ logger: true, bodyLimit: 4 * 1024 * 1024 });
   app.addHook('onRequest', async (req, reply) => {
@@ -133,11 +160,73 @@ export async function buildApp() {
   });
   app.get('/api/batch', async () => ({ jobs: batchQueue.jobs }));
   app.get('/api/merges', async () => ({ merges: mergeManager.merges }));
-  app.post('/api/merges', async (req) => ({
-    merge: await mergeManager.create(mergeSchema.parse(req.body).ids, batchQueue.jobs),
-  }));
+  app.post('/api/merges', async (req) => {
+    const { ids, captions } = mergeSchema.parse(req.body);
+    const merge = await mergeManager.create(ids, batchQueue.jobs);
+    if (!captions) return { merge };
+    try {
+      const result = await captionMergeManager.create(ids, batchQueue.jobs, captions.translate, {
+        mergeId: merge.id,
+        durations: merge.sourceDurations,
+      });
+      return { merge, captionMerge: result.merge, warning: result.warning };
+    } catch (e) {
+      // 成片已完成：字幕失败单独报告，不回滚视频。
+      return { merge, captionError: e instanceof Error ? e.message : String(e) };
+    }
+  });
   app.post('/api/merges/:id/delete', async (req) =>
     mergeManager.remove((req.params as { id: string }).id),
+  );
+  // 分组合并：每组按给定顺序创建一条合并记录，单组失败不影响其余分组。
+  app.post('/api/merges/groups', async (req) => {
+    const { groups, captions } = mergeGroupsSchema.parse(req.body);
+    const merges: MergeRecord[] = [];
+    const captionMerges: CaptionMergeRecord[] = [];
+    const errors: { group: number; error: string }[] = [];
+    for (const [index, ids] of groups.entries()) {
+      try {
+        const merge = await mergeManager.create(ids, batchQueue.jobs);
+        merges.push(merge);
+        if (captions) {
+          try {
+            const result = await captionMergeManager.create(
+              ids,
+              batchQueue.jobs,
+              captions.translate,
+              { mergeId: merge.id, durations: merge.sourceDurations },
+            );
+            captionMerges.push(result.merge);
+            if (result.warning)
+              errors.push({ group: index + 1, error: result.warning });
+          } catch (e) {
+            errors.push({
+              group: index + 1,
+              error: '合并字幕失败：' + (e instanceof Error ? e.message : String(e)),
+            });
+          }
+        }
+      } catch (e) {
+        errors.push({ group: index + 1, error: e instanceof Error ? e.message : String(e) });
+      }
+    }
+    return { merges, captionMerges, errors };
+  });
+  app.get('/api/caption-merges', async () => ({ captionMerges: captionMergeManager.merges }));
+  app.post('/api/caption-merges', async (req) => {
+    const { ids, translate, mergeId } = captionMergeSchema.parse(req.body);
+    let durations: number[] | undefined;
+    if (mergeId) {
+      const record = mergeManager.merges.find((item) => item.id === mergeId);
+      if (!record) throw new Error('找不到合并成片记录');
+      if (record.sources.map((source) => source.id).join(',') !== ids.join(','))
+        throw new Error('勾选顺序与合并成片不一致，无法生成对应字幕');
+      durations = record.sourceDurations;
+    }
+    return captionMergeManager.create(ids, batchQueue.jobs, translate, { mergeId, durations });
+  });
+  app.post('/api/caption-merges/:id/delete', async (req) =>
+    captionMergeManager.remove((req.params as { id: string }).id),
   );
   app.post('/api/batch', async (req) => ({ jobs: batchQueue.submit(batchSchema.parse(req.body)) }));
   app.post('/api/transcribe', async (req) => {
@@ -172,6 +261,14 @@ export async function buildApp() {
       })
       .parse(req.body);
     return batchQueue.translate((req.params as { id: string }).id, targetLanguage, backend);
+  });
+  app.post('/api/jobs/actions', async (req) => {
+    const { action, ids } = jobActionSchema.parse(req.body);
+    return batchQueue.batchAction(action, ids);
+  });
+  app.post('/api/jobs/translate-batch', async (req) => {
+    const { ids, targetLanguage, backend } = translateBatchSchema.parse(req.body);
+    return batchQueue.translateMany(ids, targetLanguage, backend);
   });
   app.post('/api/jobs/:id/review', async (req) => {
     const { review } = z.object({ review: z.boolean() }).parse(req.body);
@@ -210,12 +307,19 @@ export async function buildApp() {
     const send = () => {
       if (!reply.raw.destroyed)
         reply.raw.write(
-          'data: ' + JSON.stringify({ jobs: batchQueue.jobs, merges: mergeManager.merges }) + '\n\n',
+          'data: ' +
+            JSON.stringify({
+              jobs: batchQueue.jobs,
+              merges: mergeManager.merges,
+              captionMerges: captionMergeManager.merges,
+            }) +
+            '\n\n',
         );
     };
     send();
     batchQueue.on('change', send);
     mergeManager.on('change', send);
+    captionMergeManager.on('change', send);
     const heartbeat = setInterval(() => {
       if (!reply.raw.destroyed) reply.raw.write(': keepalive\n\n');
     }, 15000);
@@ -223,6 +327,7 @@ export async function buildApp() {
       clearInterval(heartbeat);
       batchQueue.off('change', send);
       mergeManager.off('change', send);
+      captionMergeManager.off('change', send);
     });
   });
   try {

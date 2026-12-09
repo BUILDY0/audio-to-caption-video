@@ -14,6 +14,8 @@ export type MergeRecord = {
   name: string;
   output: string;
   sources: MergeSource[];
+  /** 与 sources 一一对应的成片实测时长（ms），供合并字幕沿用 concat demuxer 的同一套偏移。 */
+  sourceDurations?: number[];
   durationMs?: number;
   bytes?: number;
   createdAt: string;
@@ -33,7 +35,7 @@ export type ProbeResult = {
   streams?: StreamInfo[];
   format?: { duration?: string };
 };
-const executable = (type: 'ffmpeg' | 'ffprobe') =>
+export const executable = (type: 'ffmpeg' | 'ffprobe') =>
   RenderInternals.getExecutablePath({ type, binariesDirectory: null, logLevel: 'error', indent: false });
 const mergeServices = {
   ffmpeg: () => executable('ffmpeg'),
@@ -119,7 +121,7 @@ export function parseProbeJson(text: string): ProbeResult {
     return JSON.parse(text + closers.join('')) as ProbeResult;
   }
 }
-function timestamp() {
+export function timestamp() {
   const date = new Date();
   const pad = (n: number) => String(n).padStart(2, '0');
   return (
@@ -202,6 +204,7 @@ export class MergeManager extends EventEmitter {
       const jobsById = new Map(jobs.map((job) => [job.id, job]));
       const files: string[] = [];
       const sources: MergeSource[] = [];
+      const sourceDurations: number[] = [];
       let signature = '';
       let firstName = '';
       let durationMs = 0;
@@ -222,7 +225,10 @@ export class MergeManager extends EventEmitter {
           firstName = safeOutputName(job.name);
         } else if (current !== signature)
           throw new Error('「' + job.name + '」的编码、分辨率或帧率与第一段不一致，无法快速合并');
-        durationMs += (Number(info.format?.duration) || 0) * 1000;
+        const currentDuration = (Number(info.format?.duration) || 0) * 1000;
+        if (currentDuration <= 0) throw new Error('无法读取成片时长：' + name);
+        sourceDurations.push(currentDuration);
+        durationMs += currentDuration;
         files.push(file);
         sources.push({ id: job.id, name: job.name, title: job.title });
       }
@@ -256,6 +262,7 @@ export class MergeManager extends EventEmitter {
         name,
         output: '/outputs/' + encodeURIComponent(name),
         sources,
+        sourceDurations,
         durationMs: Math.round(durationMs),
         bytes: (await this.services.stat(createdFile)).size,
         createdAt: new Date().toISOString(),

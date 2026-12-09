@@ -3,6 +3,8 @@ import { VideoPreview } from './VideoPreview';
 import { SettingsPanel } from './SettingsPanel';
 import { CaptionEditor } from './CaptionEditor';
 import { TranslateDialog } from './TranslateDialog';
+import { GroupMergeDialog } from './GroupMergeDialog';
+import { outputStem, type GroupVideo } from './group-merge';
 import {
   defaultForm,
   demoProps,
@@ -15,6 +17,7 @@ import {
 import {
   isTranslationBackend,
   translationBackends,
+  translationLanguages,
   translationLanguageLabel,
   type TranslationBackend,
   type TranslationBackendStatus,
@@ -22,6 +25,7 @@ import {
 import type { Asset } from '../server/assets';
 import type { Job } from '../server/batch';
 import type { MergeRecord } from '../server/merge';
+import type { CaptionMergeRecord } from '../server/caption-merge';
 import { api, uploadFiles } from './api';
 import { loadNameMap, mappedTitle, stemName } from './name-map';
 import { canSaveAs, fileNameFromUrl, saveAs } from './save-file';
@@ -52,11 +56,32 @@ type PendingAsset = Asset & { title: string };
 type Editor = { jobId: string; settings: FormSettings; lines: Caption[]; baseline: string };
 type CaptionDraft = { jobId: string; lines: Caption[] };
 type Notice = { text: string; error: boolean };
+/** batch bar 的批量场景；默认停在任务调度。 */
+type BatchScene = 'schedule' | 'translate' | 'merge' | 'captions';
+type JobActionResult = { changed: number; errors: { id: string; error: string }[] };
+type TranslateBatchResult = {
+  results: { id: string }[];
+  errors: { id: string; error: string }[];
+};
+type MergeGroupsResult = {
+  merges: MergeRecord[];
+  captionMerges: CaptionMergeRecord[];
+  errors: { group: number; error: string }[];
+};
+type CaptionMergeResult = { merge: CaptionMergeRecord; warning: string };
+type MergeResult = {
+  merge: MergeRecord;
+  captionMerge?: CaptionMergeRecord;
+  warning?: string;
+  captionError?: string;
+};
 export function App() {
   const [batchSettings, setBatchSettings] = useState<FormSettings>(defaultForm);
   const [pendingFiles, setPendingFiles] = useState<PendingAsset[]>([]);
   const [jobs, setJobs] = useState<Job[]>([]),
     [merges, setMerges] = useState<MergeRecord[]>([]),
+    [captionMerges, setCaptionMerges] = useState<CaptionMergeRecord[]>([]),
+    [captionSelection, setCaptionSelection] = useState<string[]>([]),
     [mergeSelection, setMergeSelection] = useState<string[]>([]),
     [models, setModels] = useState<Model[]>([]),
     [backend, setBackend] = useState<Backend>();
@@ -65,6 +90,12 @@ export function App() {
   const [tab, setTab] = useState<SettingsTab>('video'),
     [filter, setFilter] = useState<JobFilter>('all'),
     [search, setSearch] = useState('');
+  const [batchScene, setBatchScene] = useState<BatchScene>('schedule'),
+    [batchSelection, setBatchSelection] = useState<string[]>([]),
+    [batchTranslateOpen, setBatchTranslateOpen] = useState(false),
+    [groupMergeOpen, setGroupMergeOpen] = useState(false),
+    [mergeWithCaptions, setMergeWithCaptions] = useState(false),
+    [translateMerged, setTranslateMerged] = useState(false);
   const [connected, setConnected] = useState(false),
     [busy, setBusy] = useState<string | null>(null),
     [progress, setProgress] = useState(0),
@@ -175,6 +206,7 @@ export function App() {
         const payload = JSON.parse(event.data);
         setJobs(payload.jobs);
         setMerges(payload.merges ?? []);
+        setCaptionMerges(payload.captionMerges ?? []);
         setConnected(true);
       } catch {
         setConnected(false);
@@ -195,6 +227,13 @@ export function App() {
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
   }, [dirty, captionDraft]);
+  useEffect(() => {
+    const valid = new Set(jobs.map((job) => job.id));
+    setBatchSelection((old) => {
+      const next = old.filter((id) => valid.has(id));
+      return next.length === old.length ? old : next;
+    });
+  }, [jobs]);
   const previewProps = useMemo(() => {
     const source = selected?.props ?? demoProps;
     const raw = editor?.settings ?? (selected?.props ? selected.settings : batchSettings);
@@ -379,9 +418,135 @@ export function App() {
       );
       const label = translationBackends.find((item) => item.id === result.backend)?.short ?? result.backend;
       inform(
-        `已用 ${label} 生成${translationLanguageLabel(result.language)}字幕，可在任务行下载；原字幕与成片不变。`,
+        `已用 ${label} 生成${translationLanguageLabel(result.language)}字幕并替换该任务原有译文，可在任务行下载；原字幕与成片不变。`,
       );
       setTranslateJobId(null);
+    } catch (error) {
+      inform(error instanceof Error ? error.message : String(error), true);
+    } finally {
+      setBusy(null);
+      void refreshTranslateBackends();
+    }
+  }
+  async function translateSelectedJobs() {
+    if (lock) return;
+    const ids = selectedBatchJobs
+      .filter((job) => job.props?.lines.length)
+      .map((job) => job.id);
+    if (!ids.length) {
+      inform('勾选的任务还没有字幕，转录完成后才能翻译。', true);
+      return;
+    }
+    setBusy('translate-batch');
+    setNotice(null);
+    try {
+      const result = await api<TranslateBatchResult>('/api/jobs/translate-batch', {
+        ids,
+        targetLanguage: translateLang,
+        backend: translateBackend,
+      });
+      const label =
+        translationBackends.find((item) => item.id === translateBackend)?.short ?? translateBackend;
+      inform(
+        `已用 ${label} 为 ${result.results.length} 个任务生成` +
+          `${translationLanguageLabel(translateLang)}字幕，每个任务只保留最新译文。` +
+          (result.errors.length
+            ? ` ${result.errors.length} 个任务失败：${result.errors[0].error}`
+            : ''),
+        result.errors.length > 0,
+      );
+      setBatchTranslateOpen(false);
+    } catch (error) {
+      inform(error instanceof Error ? error.message : String(error), true);
+    } finally {
+      setBusy(null);
+      void refreshTranslateBackends();
+    }
+  }
+  async function batchJobAction(action: 'cancel' | 'start' | 'delete', all: boolean) {
+    if (lock) return;
+    const ids = all ? undefined : batchSelection;
+    if (!all && !ids?.length) {
+      inform('请先勾选任务。', true);
+      return;
+    }
+    if (
+      action === 'delete' &&
+      !window.confirm(
+        `确定删除${all ? '所有任务' : '勾选的 ' + ids!.length + ' 个任务'}吗？正在处理会中止，已生成的文件保留到下次清理。`,
+      )
+    )
+      return;
+    setBusy('batch-action');
+    setNotice(null);
+    try {
+      const result = await api<JobActionResult>('/api/jobs/actions', { action, ids });
+      if (action === 'delete') {
+        const failed = new Set(result.errors.map((item) => item.id));
+        const removed = new Set((ids ?? jobs.map((job) => job.id)).filter((id) => !failed.has(id)));
+        setJobs((old) => old.filter((job) => !removed.has(job.id)));
+        if (editor && removed.has(editor.jobId)) {
+          setEditor(null);
+          setCaptionForm(null);
+          setCaptionDraft(null);
+        }
+        if (selectedId && removed.has(selectedId)) setSelectedId(undefined);
+        setBatchSelection([]);
+        setMergeSelection([]);
+      }
+      const labels = { cancel: '已取消', start: '已开始', delete: '已删除' };
+      inform(
+        labels[action] +
+          ` ${result.changed} 个任务` +
+          (result.errors.length ? `，${result.errors.length} 个失败：${result.errors[0].error}` : ''),
+        result.errors.length > 0,
+      );
+    } catch (error) {
+      inform(error instanceof Error ? error.message : String(error), true);
+    } finally {
+      setBusy(null);
+    }
+  }
+  /** 合并成片后接着合并字幕时使用的选项；译文只作用于合并结果。 */
+  function captionOptions() {
+    return {
+      captions: translateMerged
+        ? { translate: { targetLanguage: translateLang, backend: translateBackend } }
+        : {},
+    };
+  }
+  function addCaptionMerges(records: CaptionMergeRecord[]) {
+    if (!records.length) return;
+    const created = new Set(records.map((record) => record.id));
+    setCaptionMerges((old) => [
+      ...records,
+      ...old.filter((record) => !created.has(record.id)),
+    ]);
+  }
+  async function createGroupMerges(groups: string[][]) {
+    if (lock || !groups.length) return;
+    setBusy('merge-groups');
+    setNotice(null);
+    try {
+      const result = await api<MergeGroupsResult>('/api/merges/groups', {
+        groups,
+        ...(mergeWithCaptions ? captionOptions() : {}),
+      });
+      const created = new Set(result.merges.map((merge) => merge.id));
+      setMerges((old) => [...result.merges, ...old.filter((item) => !created.has(item.id))]);
+      addCaptionMerges(result.captionMerges ?? []);
+      setGroupMergeOpen(false);
+      setMergeSelection([]);
+      inform(
+        `已按 ${result.merges.length} 个分组创建合并成片，可在「合并成片」中下载；原视频不变。` +
+          (result.captionMerges?.length
+            ? ` 同时生成 ${result.captionMerges.length} 份对应合并字幕。`
+            : '') +
+          (result.errors.length
+            ? ` ${result.errors.length} 个分组失败：第 ${result.errors[0].group} 组 ${result.errors[0].error}`
+            : ''),
+        result.errors.length > 0,
+      );
     } catch (error) {
       inform(error instanceof Error ? error.message : String(error), true);
     } finally {
@@ -453,6 +618,11 @@ export function App() {
       old.includes(id) ? old.filter((item) => item !== id) : [...old, id].slice(0, 10),
     );
   }
+  function toggleBatch(id: string) {
+    setBatchSelection((old) =>
+      old.includes(id) ? old.filter((item) => item !== id) : [...old, id],
+    );
+  }
   function moveMerge(index: number, delta: number) {
     const current = mergeJobs[index],
       other = mergeJobs[index + delta];
@@ -472,13 +642,19 @@ export function App() {
     setBusy('merge');
     setNotice(null);
     try {
-      const { merge } = await api<{ merge: MergeRecord }>('/api/merges', {
+      const { merge, captionMerge, warning, captionError } = await api<MergeResult>('/api/merges', {
         ids: mergeJobs.map((job) => job.id),
+        ...(mergeWithCaptions ? captionOptions() : {}),
       });
       setMerges((old) => [merge, ...old.filter((item) => item.id !== merge.id)]);
+      if (captionMerge) addCaptionMerges([captionMerge]);
       setMergeSelection([]);
       inform(
-        `已按勾选顺序合并 ${merge.sources.length} 个视频（${formatDuration(merge.durationMs)}），可在「合并成片」中下载；原视频不变。`,
+        `已按勾选顺序合并 ${merge.sources.length} 个视频（${formatDuration(merge.durationMs)}），可在「合并成片」中下载；原视频不变。` +
+          (captionMerge ? ' 已按成片实测时长生成对应合并字幕。' : '') +
+          (warning ? ' ' + warning : '') +
+          (captionError ? ' 合并字幕失败：' + captionError : ''),
+        Boolean(warning || captionError),
       );
     } catch (error) {
       inform(error instanceof Error ? error.message : String(error), true);
@@ -494,6 +670,98 @@ export function App() {
       await api('/api/merges/' + record.id + '/delete', {});
       setMerges((old) => old.filter((item) => item.id !== record.id));
       inform('已删除合并成片「' + record.name + '」。');
+    } catch (error) {
+      inform(error instanceof Error ? error.message : String(error), true);
+    } finally {
+      setBusy(null);
+    }
+  }
+  function clearSelection() {
+    if (batchScene === 'merge') setMergeSelection([]);
+    else if (batchScene === 'captions') setCaptionSelection([]);
+    else setBatchSelection([]);
+  }
+  function toggleCaption(id: string) {
+    setCaptionSelection((old) =>
+      old.includes(id) ? old.filter((item) => item !== id) : [...old, id].slice(0, 10),
+    );
+  }
+  function moveCaption(index: number, delta: number) {
+    const current = captionJobs[index],
+      other = captionJobs[index + delta];
+    if (!current || !other) return;
+    setCaptionSelection((old) => {
+      const valid = new Set(captionJobs.map((job) => job.id));
+      const next = old.filter((id) => valid.has(id));
+      const from = next.indexOf(current.id),
+        to = next.indexOf(other.id);
+      [next[from], next[to]] = [next[to], next[from]];
+      return next;
+    });
+  }
+  async function mergeCaptionsSelected() {
+    if (lock || captionJobs.length < 2) return;
+    setBusy('caption-merge');
+    setNotice(null);
+    try {
+      const result = await api<CaptionMergeResult>('/api/caption-merges', {
+        ids: captionJobs.map((job) => job.id),
+        ...(translateMerged
+          ? { translate: { targetLanguage: translateLang, backend: translateBackend } }
+          : {}),
+      });
+      const { merge } = result;
+      setCaptionMerges((old) => [merge, ...old.filter((item) => item.id !== merge.id)]);
+      setCaptionSelection([]);
+      inform(
+        `已按勾选顺序合并 ${merge.sources.length} 份字幕（${merge.lines} 段 / ` +
+          `${formatDuration(merge.durationMs)}），可在「合并字幕」中下载。` +
+          (merge.translation
+            ? `已另生成${translationLanguageLabel(merge.translation.language)}译文字幕。`
+            : '') +
+          (result.warning ? ' ' + result.warning : ''),
+        Boolean(result.warning),
+      );
+    } catch (error) {
+      inform(error instanceof Error ? error.message : String(error), true);
+    } finally {
+      setBusy(null);
+    }
+  }
+  /** 从已有合并成片反向生成字幕：服务端校验顺序并复用该成片的实测时长。 */
+  async function captionsForMerge(record: MergeRecord) {
+    if (lock || record.sources.length < 2) return;
+    setBusy('caption-for-merge');
+    setNotice(null);
+    try {
+      const result = await api<CaptionMergeResult>('/api/caption-merges', {
+        ids: record.sources.map((source) => source.id),
+        mergeId: record.id,
+        ...(translateMerged
+          ? { translate: { targetLanguage: translateLang, backend: translateBackend } }
+          : {}),
+      });
+      addCaptionMerges([result.merge]);
+      inform(
+        `已为成片「${record.name}」生成合并字幕（${result.merge.lines} 段），时间轴与该成片一致。` +
+          (result.warning ? ' ' + result.warning : ''),
+        Boolean(result.warning),
+      );
+    } catch (error) {
+      inform(error instanceof Error ? error.message : String(error), true);
+    } finally {
+      setBusy(null);
+    }
+  }
+  async function deleteCaptionMerge(record: CaptionMergeRecord) {
+    if (lock || !window.confirm(`确定删除合并字幕「${record.name}」吗？原任务字幕不受影响。`))
+      return;
+    setBusy('caption-merge-delete');
+    setNotice(null);
+    try {
+      await api('/api/caption-merges/' + record.id + '/delete', {});
+      setCaptionMerges((old) => old.filter((item) => item.id !== record.id));
+      inform('已删除合并字幕「' + record.name + '」。');
     } catch (error) {
       inform(error instanceof Error ? error.message : String(error), true);
     } finally {
@@ -608,6 +876,31 @@ export function App() {
     .map((id) => jobs.find((job) => job.id === id))
     .filter((job): job is Job => Boolean(job?.output));
   const mergeOrder = new Map(mergeJobs.map((job, index) => [job.id, index + 1]));
+  const captionJobs = captionSelection
+    .map((id) => jobs.find((job) => job.id === id))
+    .filter((job): job is Job => Boolean(job?.props?.lines.length));
+  const captionOrder = new Map(captionJobs.map((job, index) => [job.id, index + 1]));
+  const mergeById = new Map(merges.map((record) => [record.id, record]));
+  const selectionCount =
+    batchScene === 'merge'
+      ? mergeSelection.length
+      : batchScene === 'captions'
+        ? captionSelection.length
+        : batchSelection.length;
+  const selectedBatchJobs = batchSelection
+    .map((id) => jobs.find((job) => job.id === id))
+    .filter((job): job is Job => Boolean(job));
+  const groupVideos: GroupVideo[] = mergeJobs.map((job) => ({
+    id: job.id,
+    name: videoFileName(job),
+    stem: outputStem(job.name),
+  }));
+  const sceneHint: Record<BatchScene, string> = {
+    schedule: '勾选任务做批量取消、开始与删除；带「所有」的操作不依赖勾选。',
+    translate: '勾选有字幕的任务，按目标语言与后端批量生成译文字幕。',
+    merge: '勾选已生成的视频，按序号顺序无损拼接（不重编码），可同时生成对应合并字幕',
+    captions: '勾选有字幕且有成片的任务，文本按序号追加、时间轴按成片实测时长偏移',
+  };
   const visibleJobs = [...jobs]
     .reverse()
     .filter(
@@ -985,29 +1278,204 @@ export function App() {
                 </button>
               ))}
             </div>
-            <div className="merge-bar">
-              <div className="merge-bar-head">
-                <span className="merge-bar-title">合并视频</span>
-                <span className="muted">勾选已生成的视频，按序号顺序无损拼接（不重编码）</span>
-                <div className="merge-bar-actions">
+            <div className="batch-bar">
+              <div className="batch-bar-head">
+                <span className="batch-bar-title">批量操作</span>
+                <select
+                  className="batch-bar-scene"
+                  aria-label="批量场景"
+                  value={batchScene}
+                  disabled={lock}
+                  onChange={(event) => setBatchScene(event.target.value as BatchScene)}
+                >
+                  <option value="schedule">任务调度</option>
+                  <option value="translate">翻译</option>
+                  <option value="merge">合并视频</option>
+                  <option value="captions">合并字幕</option>
+                </select>
+                <span className="muted">{sceneHint[batchScene]}</span>
+                <div className="batch-bar-actions">
                   <button
                     className="text-button"
-                    disabled={lock || !mergeSelection.length}
-                    onClick={() => setMergeSelection([])}
+                    disabled={lock || !selectionCount}
+                    onClick={clearSelection}
                   >
                     清空选择
                   </button>
-                  <button
-                    className="button small primary"
-                    disabled={lock || !connected || mergeJobs.length < 2}
-                    title={mergeJobs.length < 2 ? '至少勾选两个已生成的视频' : '按当前顺序快速合并'}
-                    onClick={() => void mergeSelected()}
-                  >
-                    {busy === 'merge' ? '合并中…' : `合并 ${mergeJobs.length} 个视频`}
-                  </button>
+                  {batchScene === 'schedule' && (
+                    <>
+                      <button
+                        className="button small"
+                        disabled={lock || !connected}
+                        onClick={() => void batchJobAction('cancel', true)}
+                      >
+                        取消所有任务
+                      </button>
+                      <button
+                        className="button small"
+                        disabled={lock || !connected}
+                        onClick={() => void batchJobAction('start', true)}
+                      >
+                        开始所有任务
+                      </button>
+                      <button
+                        className="button small"
+                        disabled={lock || !connected || !batchSelection.length}
+                        onClick={() => void batchJobAction('cancel', false)}
+                      >
+                        取消选中任务
+                      </button>
+                      <button
+                        className="button small"
+                        disabled={lock || !jobs.length}
+                        onClick={() => setBatchSelection(jobs.map((job) => job.id))}
+                      >
+                        选中所有任务
+                      </button>
+                      <button
+                        className="button small danger"
+                        disabled={lock || !connected || !batchSelection.length}
+                        onClick={() => void batchJobAction('delete', false)}
+                      >
+                        删除勾选任务
+                      </button>
+                    </>
+                  )}
+                  {batchScene === 'translate' && (
+                    <button
+                      className="button small primary"
+                      disabled={
+                        lock || !connected || !selectedBatchJobs.some((j) => j.props?.lines.length)
+                      }
+                      onClick={() => setBatchTranslateOpen(true)}
+                    >
+                      批量翻译 {selectedBatchJobs.filter((j) => j.props?.lines.length).length} 个任务
+                    </button>
+                  )}
+                  {batchScene === 'merge' && (
+                    <>
+                      <button
+                        className="button small"
+                        disabled={lock || !connected || mergeJobs.length < 2}
+                        title={mergeJobs.length < 2 ? '至少勾选两个已生成的视频' : '按正则分组批量创建合并任务'}
+                        onClick={() => setGroupMergeOpen(true)}
+                      >
+                        {busy === 'merge-groups' ? '分组合并中…' : '分组合并选中视频'}
+                      </button>
+                      <button
+                        className="button small primary"
+                        disabled={lock || !connected || mergeJobs.length < 2}
+                        title={mergeJobs.length < 2 ? '至少勾选两个已生成的视频' : '按当前顺序快速合并'}
+                        onClick={() => void mergeSelected()}
+                      >
+                        {busy === 'merge' ? '合并中…' : `合并 ${mergeJobs.length} 个视频`}
+                      </button>
+                    </>
+                  )}
+                  {batchScene === 'captions' && (
+                    <button
+                      className="button small primary"
+                      disabled={lock || !connected || captionJobs.length < 2}
+                      title={captionJobs.length < 2 ? '至少勾选两个有字幕的任务' : '按当前顺序追加文本并偏移时间轴'}
+                      onClick={() => void mergeCaptionsSelected()}
+                    >
+                      {busy === 'caption-merge'
+                        ? '合并中…'
+                        : `合并 ${captionJobs.length} 份字幕`}
+                    </button>
+                  )}
                 </div>
               </div>
-              {mergeJobs.length > 0 && (
+              {(batchScene === 'captions' || batchScene === 'merge') && (
+                <div className="batch-bar-options">
+                  {batchScene === 'merge' && (
+                    <label className="checkbox">
+                      <input
+                        type="checkbox"
+                        aria-label="同时合并字幕"
+                        checked={mergeWithCaptions}
+                        disabled={lock}
+                        onChange={(event) => setMergeWithCaptions(event.target.checked)}
+                      />
+                      同时合并字幕
+                    </label>
+                  )}
+                  {(batchScene === 'captions' || mergeWithCaptions) && (
+                    <label className="checkbox">
+                      <input
+                        type="checkbox"
+                        aria-label="合并后翻译字幕"
+                        checked={translateMerged}
+                        disabled={lock}
+                        onChange={(event) => setTranslateMerged(event.target.checked)}
+                      />
+                      合并后翻译字幕
+                    </label>
+                  )}
+                  {translateMerged && (batchScene === 'captions' || mergeWithCaptions) && (
+                    <>
+                      <select
+                        className="batch-bar-scene"
+                        aria-label="合并字幕目标语言"
+                        value={translateLang}
+                        disabled={lock}
+                        onChange={(event) => setTranslateLang(event.target.value)}
+                      >
+                        {translationLanguages.map((item) => (
+                          <option key={item.code} value={item.code}>
+                            {item.label}
+                          </option>
+                        ))}
+                      </select>
+                      <select
+                        className="batch-bar-scene"
+                        aria-label="合并字幕翻译后端"
+                        value={translateBackend}
+                        disabled={lock}
+                        onChange={(event) =>
+                          selectTranslationBackend(event.target.value as TranslationBackend)
+                        }
+                      >
+                        {translationBackends.map((item) => (
+                          <option key={item.id} value={item.id}>
+                            {item.short}
+                          </option>
+                        ))}
+                      </select>
+                      <span className="muted">合并完成后按所选语言与后端再生成一份译文字幕。</span>
+                    </>
+                  )}
+                </div>
+              )}
+              {batchScene === 'schedule' && batchSelection.length > 0 && (
+                <div className="batch-selection">
+                  已勾选 {batchSelection.length} 个任务，可用「取消选中任务」「删除勾选任务」批量处理。
+                </div>
+              )}
+              {batchScene === 'translate' && selectedBatchJobs.length > 0 && (
+                <ol className="merge-selection">
+                  {selectedBatchJobs.map((job) => (
+                    <li key={job.id}>
+                      <span
+                        className="merge-item-name"
+                        title={job.props?.lines.length ? '' : '还没有字幕'}
+                      >
+                        {job.name}
+                        {job.props?.lines.length ? ` · ${job.props.lines.length} 段` : ' · 无字幕'}
+                      </span>
+                      <button
+                        className="text-button danger"
+                        aria-label={'移除 ' + job.name}
+                        disabled={lock}
+                        onClick={() => toggleBatch(job.id)}
+                      >
+                        ×
+                      </button>
+                    </li>
+                  ))}
+                </ol>
+              )}
+              {batchScene === 'merge' && mergeJobs.length > 0 && (
                 <ol className="merge-selection">
                   {mergeJobs.map((job, index) => (
                     <li key={job.id}>
@@ -1043,10 +1511,46 @@ export function App() {
                   ))}
                 </ol>
               )}
+              {batchScene === 'captions' && captionJobs.length > 0 && (
+                <ol className="merge-selection">
+                  {captionJobs.map((job, index) => (
+                    <li key={job.id}>
+                      <span className="merge-order">{index + 1}</span>
+                      <span className="merge-item-name" title={job.title || job.name}>
+                        {job.name} · {job.props?.lines.length} 段
+                      </span>
+                      <button
+                        className="text-button"
+                        aria-label={'上移字幕 ' + job.name}
+                        disabled={lock || index === 0}
+                        onClick={() => moveCaption(index, -1)}
+                      >
+                        ↑
+                      </button>
+                      <button
+                        className="text-button"
+                        aria-label={'下移字幕 ' + job.name}
+                        disabled={lock || index === captionJobs.length - 1}
+                        onClick={() => moveCaption(index, 1)}
+                      >
+                        ↓
+                      </button>
+                      <button
+                        className="text-button danger"
+                        aria-label={'移除字幕 ' + job.name}
+                        disabled={lock}
+                        onClick={() => toggleCaption(job.id)}
+                      >
+                        ×
+                      </button>
+                    </li>
+                  ))}
+                </ol>
+              )}
               {merges.length > 0 && (
                 <div className="merge-results">
                   <span className="merge-results-label">合并成片</span>
-                  {merges.slice(0, 3).map((record) => (
+                  {merges.slice(0, 6).map((record) => (
                     <div className="merge-result" key={record.id}>
                       <a
                         className="button small merge-result-name"
@@ -1071,6 +1575,28 @@ export function App() {
                         {record.sources.length} 段 · {formatDuration(record.durationMs)} ·{' '}
                         {bytes(record.bytes ?? null)}
                       </span>
+                      <details className="merge-result-sources">
+                        <summary>视频列表</summary>
+                        <ol className="merge-selection">
+                          {record.sources.map((source, index) => (
+                            <li key={source.id + ':' + index}>
+                              <span className="merge-order">{index + 1}</span>
+                              <span className="merge-item-name" title={source.title || source.name}>
+                                {source.title || source.name}
+                              </span>
+                            </li>
+                          ))}
+                        </ol>
+                      </details>
+                      <button
+                        className="text-button"
+                        aria-label={'生成合并字幕 ' + record.name}
+                        disabled={lock || record.sources.length < 2}
+                        title="按该成片的段顺序与实测时长生成对应字幕"
+                        onClick={() => void captionsForMerge(record)}
+                      >
+                        {busy === 'caption-for-merge' ? '生成中…' : '生成合并字幕'}
+                      </button>
                       <button
                         className="text-button danger"
                         aria-label={'删除合并成片 ' + record.name}
@@ -1081,8 +1607,92 @@ export function App() {
                       </button>
                     </div>
                   ))}
-                  {merges.length > 3 && (
-                    <span className="muted">… 另有 {merges.length - 3} 个</span>
+                  {merges.length > 6 && (
+                    <span className="muted">… 另有 {merges.length - 6} 个</span>
+                  )}
+                </div>
+              )}
+              {captionMerges.length > 0 && (
+                <div className="merge-results">
+                  <span className="merge-results-label">合并字幕</span>
+                  {captionMerges.slice(0, 6).map((record) => {
+                    const video = record.mergeId ? mergeById.get(record.mergeId) : undefined;
+                    return (
+                    <div className="merge-result" key={record.id}>
+                      <a
+                        className="button small merge-result-name"
+                        href={record.output}
+                        download={record.name}
+                        title={'下载 ' + record.name}
+                        onClick={(event) => void saveFile(event, record.output, record.name)}
+                      >
+                        {record.name}
+                      </a>
+                      {record.translation && (
+                        <a
+                          className="text-button"
+                          href={record.translation.url}
+                          download
+                          title={
+                            '下载' + translationLanguageLabel(record.translation.language) + '合并字幕'
+                          }
+                          onClick={(event) =>
+                            void saveFile(
+                              event,
+                              record.translation!.url,
+                              fileNameFromUrl(record.translation!.url),
+                            )
+                          }
+                        >
+                          STR({record.translation.language})
+                        </a>
+                      )}
+                      {video && (
+                        <a
+                          className="text-button"
+                          href={video.output}
+                          download={video.name}
+                          title={'该字幕服务的合并成片：' + video.name}
+                          onClick={(event) => void saveFile(event, video.output, video.name)}
+                        >
+                          对应成片
+                        </a>
+                      )}
+                      <span
+                        className="merge-result-meta"
+                        title={record.sources
+                          .map((source) => source.title || source.name)
+                          .join(' → ')}
+                      >
+                        {record.sources.length} 份 · {record.lines} 段 ·{' '}
+                        {formatDuration(record.durationMs)}
+                      </span>
+                      <details className="merge-result-sources">
+                        <summary>字幕列表</summary>
+                        <ol className="merge-selection">
+                          {record.sources.map((source, index) => (
+                            <li key={source.id + ':' + index}>
+                              <span className="merge-order">{index + 1}</span>
+                              <span className="merge-item-name" title={source.title || source.name}>
+                                {source.title || source.name}
+                              </span>
+                            </li>
+                          ))}
+                        </ol>
+                      </details>
+                      <button
+                        className="text-button danger"
+                        aria-label={'删除合并字幕 ' + record.name}
+                        disabled={lock}
+                        onClick={() => void deleteCaptionMerge(record)}
+                      >
+                        删除
+                      </button>
+                    </div>
+                    );
+                  })}
+                  {captionMerges.length > 6 && (
+                    <span className="muted">… 另有 {captionMerges.length - 6} 个</span>
                   )}
                 </div>
               )}
@@ -1102,18 +1712,65 @@ export function App() {
                     <div className="job-info">
                       <div className="job-title-row">
                         <label
-                          className={'merge-check' + (job.output ? '' : ' disabled')}
-                          title={job.output ? '勾选用于按顺序合并' : '该任务还没有成片'}
+                          className={
+                            'merge-check' +
+                            (batchScene === 'merge' && !job.output
+                              ? ' disabled'
+                              : (batchScene === 'translate' || batchScene === 'captions') &&
+                                  !job.props?.lines.length
+                                ? ' disabled'
+                                : '')
+                          }
+                          title={
+                            batchScene === 'merge'
+                              ? job.output
+                                ? '勾选用于按顺序合并'
+                                : '该任务还没有成片'
+                              : batchScene === 'translate' || batchScene === 'captions'
+                                ? job.props?.lines.length
+                                  ? batchScene === 'captions'
+                                    ? '勾选用于按顺序合并字幕'
+                                    : '勾选用于批量翻译'
+                                  : '该任务还没有字幕'
+                                : '勾选用于批量任务调度'
+                          }
                         >
                           <input
                             type="checkbox"
-                            aria-label={'选择视频 ' + job.name}
-                            checked={mergeOrder.has(job.id)}
-                            disabled={!job.output || lock}
-                            onChange={() => toggleMerge(job.id)}
+                            aria-label={
+                              (batchScene === 'merge'
+                                ? '选择视频 '
+                                : batchScene === 'captions'
+                                  ? '选择字幕 '
+                                  : '选择任务 ') + job.name
+                            }
+                            checked={
+                              batchScene === 'merge'
+                                ? mergeOrder.has(job.id)
+                                : batchScene === 'captions'
+                                  ? captionOrder.has(job.id)
+                                  : batchSelection.includes(job.id)
+                            }
+                            disabled={
+                              lock ||
+                              (batchScene === 'merge'
+                                ? !job.output
+                                : (batchScene === 'translate' || batchScene === 'captions') &&
+                                  !job.props?.lines.length)
+                            }
+                            onChange={() =>
+                              batchScene === 'merge'
+                                ? toggleMerge(job.id)
+                                : batchScene === 'captions'
+                                  ? toggleCaption(job.id)
+                                  : toggleBatch(job.id)
+                            }
                           />
-                          {mergeOrder.get(job.id) && (
+                          {batchScene === 'merge' && mergeOrder.get(job.id) && (
                             <span className="merge-order">{mergeOrder.get(job.id)}</span>
+                          )}
+                          {batchScene === 'captions' && captionOrder.get(job.id) && (
+                            <span className="merge-order">{captionOrder.get(job.id)}</span>
                           )}
                         </label>
                         <button
@@ -1282,27 +1939,23 @@ export function App() {
                           SRT
                         </a>
                       )}
-                      {job.translations?.map((item) => {
-                        const short =
-                          translationBackends.find((b) => b.id === item.backend)?.short ?? '';
-                        return (
-                          <a
-                            key={(item.backend ?? 'deepl') + ':' + item.language}
-                            className="text-button"
-                            href={item.url}
-                            download
-                            title={
-                              '下载' + translationLanguageLabel(item.language) + '字幕' +
-                              (short ? '（' + short + '）' : '')
-                            }
-                            onClick={(event) =>
-                              void saveFile(event, item.url, fileNameFromUrl(item.url))
-                            }
-                          >
-                            {translationLanguageLabel(item.language)} SRT{short ? ' · ' + short : ''}
-                          </a>
-                        );
-                      })}
+                      {job.translation && (
+                        <a
+                          className="text-button"
+                          href={job.translation.url}
+                          download
+                          title={'下载' + translationLanguageLabel(job.translation.language) + '字幕'}
+                          onClick={(event) =>
+                            void saveFile(
+                              event,
+                              job.translation!.url,
+                              fileNameFromUrl(job.translation!.url),
+                            )
+                          }
+                        >
+                          STR({job.translation.language})
+                        </a>
+                      )}
                       <button
                         disabled={lock}
                         className="text-button danger"
@@ -1357,7 +2010,9 @@ export function App() {
           className={
             'notification' +
             (notice.error ? ' error' : '') +
-            (captionDialogOpen || translateTarget ? ' with-dialog' : '')
+            (captionDialogOpen || translateTarget || batchTranslateOpen || groupMergeOpen
+              ? ' with-dialog'
+              : '')
           }
           role={notice.error ? 'alert' : 'status'}
         >
@@ -1388,10 +2043,15 @@ export function App() {
           hasOriginal={Boolean(editing.sourceCaptions)}
         />
       )}
-      {translateTarget && (
+      {(translateTarget || batchTranslateOpen) && (
         <TranslateDialog
-          name={translateTarget.name}
-          segments={translateTarget.props?.lines.length ?? 0}
+          name={translateTarget?.name ?? ''}
+          segments={translateTarget?.props?.lines.length ?? 0}
+          count={
+            batchTranslateOpen
+              ? selectedBatchJobs.filter((j) => j.props?.lines.length).length
+              : undefined
+          }
           language={translateLang}
           onLanguage={setTranslateLang}
           backend={translateBackend}
@@ -1399,8 +2059,22 @@ export function App() {
           backends={translateBackends}
           busy={lock}
           error={notice?.error ? notice.text : ''}
-          onSubmit={() => void translateJob(translateTarget)}
-          onClose={() => setTranslateJobId(null)}
+          onSubmit={() =>
+            void (batchTranslateOpen ? translateSelectedJobs() : translateJob(translateTarget!))
+          }
+          onClose={() => {
+            setTranslateJobId(null);
+            setBatchTranslateOpen(false);
+          }}
+        />
+      )}
+      {groupMergeOpen && (
+        <GroupMergeDialog
+          videos={groupVideos}
+          busy={lock}
+          error={notice?.error ? notice.text : ''}
+          onSubmit={(groups) => void createGroupMerges(groups)}
+          onClose={() => setGroupMergeOpen(false)}
         />
       )}
     </div>

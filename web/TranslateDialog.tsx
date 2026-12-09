@@ -1,13 +1,16 @@
-import { useEffect, useRef } from 'react';
+import { Fragment, useEffect, useRef } from 'react';
 import {
   translationBackends,
   translationLanguages,
   type TranslationBackend,
   type TranslationBackendStatus,
+  type TranslationUsage,
 } from '../src/translation-languages';
 type Props = {
   name: string;
   segments: number;
+  /** 传入时进入批量模式：一次翻译多个勾选任务。 */
+  count?: number;
   language: string;
   onLanguage: (value: string) => void;
   backend: TranslationBackend;
@@ -18,9 +21,30 @@ type Props = {
   onSubmit: () => void;
   onClose: () => void;
 };
+/** Reused by the settings panel: /v2/usage is near-real-time, not a live counter. */
+export function TranslateUsage({ usage }: { usage?: TranslationUsage }) {
+  if (!usage) return null;
+  const { used, limit } = usage;
+  const percent = limit === null || limit <= 0 ? 0 : Math.round((used / limit) * 100);
+  return (
+    <div className="translate-usage">
+      <p className="help" role="status">
+        DeepL 本账期额度（近实时）：已用 {used.toLocaleString('zh-CN')} 字符
+        {limit === null
+          ? ' · 账户未设置成本上限，无法显示用量进度'
+          : ` / ${limit.toLocaleString('zh-CN')} 字符（${percent}%），剩余 ${Math.max(0, limit - used).toLocaleString('zh-CN')} 字符`}
+      </p>
+      {limit !== null && (
+        <progress value={Math.min(used, limit)} max={limit} aria-label="DeepL 本账期用量" />
+      )}
+    </div>
+  );
+}
+
 export function TranslateDialog({
   name,
   segments,
+  count,
   language,
   onLanguage,
   backend,
@@ -70,6 +94,7 @@ export function TranslateDialog({
     };
   }, []);
   const selected = translationBackends.find((item) => item.id === backend);
+  const batch = count !== undefined;
   return (
     <div
       className="modal-overlay translate-overlay"
@@ -85,10 +110,10 @@ export function TranslateDialog({
         aria-labelledby="translate-dialog-title"
       >
         <header className="dialog-header">
-          <h2 id="translate-dialog-title">翻译字幕</h2>
+          <h2 id="translate-dialog-title">{batch ? '批量翻译字幕' : '翻译字幕'}</h2>
           <p className="dialog-header-meta">
             <span className="dialog-header-name" title={name}>
-              {name} · {segments} 段
+              {batch ? `已勾选 ${count} 个任务` : `${name} · ${segments} 段`}
             </span>
           </p>
         </header>
@@ -129,11 +154,14 @@ export function TranslateDialog({
             {translationBackends.map((item) => {
               const status = backends.find((entry) => entry.id === item.id);
               return (
-                <p className="help break-word" key={item.id}>
-                  <b>{item.label}</b>：
-                  {status ? (status.available ? '可用' : '不可用') : '检测中…'}
-                  {status?.reason ? ' · ' + status.reason : ''}
-                </p>
+                <Fragment key={item.id}>
+                  <p className="help break-word">
+                    <b>{item.label}</b>：
+                    {status ? (status.available ? '可用' : '不可用') : '检测中…'}
+                    {status?.reason ? ' · ' + status.reason : ''}
+                  </p>
+                  {item.id === 'deepl' && <TranslateUsage usage={status?.usage} />}
+                </Fragment>
               );
             })}
           </div>
@@ -141,7 +169,11 @@ export function TranslateDialog({
             {backend === 'deepl'
               ? '使用 DeepL 在线翻译，字幕文本会发送给第三方；'
               : '使用本机 LLM，字幕文本不出网；'}
-            译文逐段保持原时间轴，另存为新的 SRT 并出现在任务行，原字幕、画面字幕与成片不变。后端选择会保存到「设置 → 翻译」。
+            译文逐段保持原时间轴，另存为新的 SRT 并出现在任务行，原字幕、画面字幕与成片不变。
+            {batch
+              ? `逐个翻译勾选的 ${count} 个任务，单个任务失败不影响其余任务；`
+              : ''}
+            每个任务只保留最新生成的一份译文字幕，旧译文在退出程序后按引用清理。后端选择会保存到「设置 → 翻译」。
           </p>
           {error && (
             <div className="inline-error" role="alert">
@@ -155,7 +187,7 @@ export function TranslateDialog({
           </span>
           <div className="dialog-footer-actions">
             <button className="button primary" disabled={busy} onClick={onSubmit}>
-              {busy ? '处理中…' : '生成译文'}
+              {busy ? '处理中…' : batch ? `批量生成 ${count} 份译文` : '生成译文'}
             </button>
             <button className="button" disabled={busy} onClick={onClose}>
               取消

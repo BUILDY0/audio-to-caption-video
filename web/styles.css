@@ -659,31 +659,69 @@ textarea {
   font-weight: 600;
   border-bottom-color: var(--accent);
 }
-.merge-bar {
+.batch-bar {
   padding: 10px 16px;
   border-bottom: 1px solid var(--border);
   background: #fafcff;
   font-size: 11px;
 }
-.merge-bar-head {
+.batch-bar-head {
   display: flex;
   align-items: center;
   gap: 8px 12px;
   flex-wrap: wrap;
 }
-.merge-bar .muted {
+.batch-bar .muted {
   color: var(--muted);
 }
-.merge-bar-title {
+.batch-bar-title {
   font-size: 12px;
   font-weight: 600;
   color: #273e5a;
 }
-.merge-bar-actions {
+.batch-bar-actions {
   margin-left: auto;
   display: flex;
   align-items: center;
   gap: 10px;
+  flex-wrap: wrap;
+}
+.batch-bar-scene {
+  width: auto;
+  padding: 4px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #273e5a;
+}
+.batch-selection {
+  margin-top: 8px;
+  font-size: 10px;
+  color: var(--muted);
+}
+.batch-bar-options {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  margin-top: 8px;
+  font-size: 11px;
+}
+.batch-bar-options .checkbox {
+  margin-bottom: 0;
+  font-size: 11px;
+}
+.batch-bar-options .batch-bar-scene {
+  font-weight: 400;
+}
+.merge-result-sources {
+  font-size: 10px;
+  color: var(--muted);
+}
+.merge-result-sources summary {
+  cursor: pointer;
+}
+.merge-result-sources .merge-selection {
+  margin-top: 5px;
 }
 .merge-selection {
   list-style: none;
@@ -970,6 +1008,64 @@ a.job-file-name:hover {
 .translate-backends .help {
   margin: 0 0 6px;
   line-height: 1.6;
+}
+.translate-usage {
+  margin: 2px 0 10px;
+}
+.translate-usage .help {
+  margin: 0 0 6px;
+  line-height: 1.6;
+}
+.translate-usage progress {
+  display: block;
+}
+.group-merge-dialog {
+  width: min(860px, 100%);
+}
+.group-merge-dialog .help {
+  margin: 0 0 12px;
+  line-height: 1.6;
+}
+.group-merge-table-wrap {
+  overflow: auto;
+  max-height: 46dvh;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+.group-merge-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11px;
+}
+.group-merge-table th,
+.group-merge-table td {
+  padding: 6px 8px;
+  text-align: left;
+  border-bottom: 1px solid var(--border);
+  vertical-align: top;
+}
+.group-merge-table th {
+  position: sticky;
+  top: 0;
+  background: #f5f8fc;
+  font-weight: 600;
+  color: #273e5a;
+  white-space: nowrap;
+}
+.group-merge-table tr:last-child td {
+  border-bottom: 0;
+}
+.group-merge-key {
+  max-width: 140px;
+  overflow-wrap: anywhere;
+}
+.group-merge-name {
+  max-width: 240px;
+  overflow-wrap: anywhere;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+.group-merge-videos {
+  margin: 0;
 }
 .job-error-details,
 .job-message {
@@ -1474,11 +1570,17 @@ progress::-moz-progress-bar {
     gap: 14px;
     padding: 0 12px;
   }
-  .merge-bar {
+  .batch-bar {
     padding: 10px 12px;
   }
-  .merge-bar-actions {
+  .batch-bar-actions {
     margin-left: 0;
+  }
+  .group-merge-dialog .field-grid {
+    grid-template-columns: 1fr;
+  }
+  .group-merge-table-wrap {
+    max-height: 36dvh;
   }
   .merge-item-name {
     max-width: 150px;
