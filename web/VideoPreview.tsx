@@ -130,12 +130,15 @@ export const VideoPreview = ({
   const [translationLines, setTranslationLines] = useState<Caption[]>([]);
   const [translationText, setTranslationText] = useState('');
   const [translationError, setTranslationError] = useState('');
+  const [translationLoading, setTranslationLoading] = useState(false);
   // 译文只以 SRT 文件形式保存，预览时读取一次，不进入 VideoProps 渲染契约。
+  // 只看资源是否可用，不看任务状态：待渲染 / 等待渲染的任务同样能预览。
   useEffect(() => {
     setTranslationOn(false);
     setTranslationLines([]);
     setTranslationText('');
     setTranslationError('');
+    setTranslationLoading(Boolean(translationUrl));
     if (!translationUrl) return;
     let active = true;
     const controller = new AbortController();
@@ -145,12 +148,14 @@ export const VideoPreview = ({
         return response.text();
       })
       .then((text) => {
-        if (active)
-          setTranslationLines(parseCaptionFile(text, 'translation.srt', [], inputProps.durationMs));
+        if (!active) return;
+        setTranslationLines(parseCaptionFile(text, 'translation.srt', [], inputProps.durationMs));
+        setTranslationLoading(false);
       })
       .catch((error: unknown) => {
-        if (active)
-          setTranslationError(error instanceof Error ? error.message : '译文字幕加载失败');
+        if (!active) return;
+        setTranslationError(error instanceof Error ? error.message : '译文字幕加载失败');
+        setTranslationLoading(false);
       });
     return () => {
       active = false;
@@ -228,12 +233,19 @@ export const VideoPreview = ({
               type="checkbox"
               aria-label="翻译字幕预览"
               checked={translationOn}
-              disabled={!translationLines.length}
+              disabled={translationLoading || !translationLines.length}
+              title={translationLoading ? '译文字幕加载中…' : translationError || undefined}
               onChange={(event) => setTranslationOn(event.target.checked)}
             />
             翻译字幕预览
           </label>
-          {translationError && <span className="translation-preview-error">{translationError}</span>}
+          {translationLoading ? (
+            <span className="translation-preview-status">译文字幕加载中…</span>
+          ) : (
+            translationError && (
+              <span className="translation-preview-error">{translationError}</span>
+            )
+          )}
         </div>
       )}
       {size.width > 0 && (

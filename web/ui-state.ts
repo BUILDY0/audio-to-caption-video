@@ -51,6 +51,14 @@ export const canSetTranslation = (job: Job) =>
     'render-pending',
     'rendering',
   ].includes(job.status);
+/**
+ * 翻译字幕预览只看资源：任务有关联译文 SRT，且预览所需的音频与时长已就绪即可。
+ * 不检查 Job.status，待渲染 / 等待渲染 / 已完成等状态都能预览；状态变化不会影响这个地址。
+ */
+export function translationPreviewUrl(job?: Job) {
+  if (!job?.translation?.url || !job.props?.audioSrc || !job.props?.durationMs) return undefined;
+  return job.translation.url;
+}
 export function matchesJobFilter(job: Job, filter: JobFilter) {
   if (filter === 'all') return true;
   if (filter === 'active') return isRunning(job);

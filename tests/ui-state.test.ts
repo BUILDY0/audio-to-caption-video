@@ -8,6 +8,7 @@ import {
   isRunning,
   canSetReview,
   canSetTranslation,
+  translationPreviewUrl,
   jobLabels,
   matchesJobFilter,
   hasAsrChanges,
@@ -112,6 +113,36 @@ describe('本地GUI模式与动作', () => {
     ]);
     expect(isRunning(job('translating'))).toBe(true);
     expect(jobLabels.translating).toBe('翻译中');
+  });
+  describe('翻译字幕预览前置条件', () => {
+    const props = videoPropsSchema.parse({ audioSrc: 'a.wav', durationMs: 127_054.5, lines: [] });
+    const translated = (status: Job['status']): Job => ({
+      ...job(status),
+      props,
+      translation: { language: 'zh', url: '/outputs/a.zh.deepl.srt', createdAt: '' },
+    });
+    it('不要求已完成，资源齐全的任何状态都能预览', () => {
+      const statuses: Job['status'][] = [
+        'ready',
+        'render-pending',
+        'awaiting-review',
+        'rendering',
+        'translating',
+        'done',
+        'error',
+        'cancelled',
+      ];
+      for (const status of statuses)
+        expect(translationPreviewUrl(translated(status))).toBe('/outputs/a.zh.deepl.srt');
+    });
+    it('缺少译文、音频或时长时才不提供预览', () => {
+      expect(translationPreviewUrl()).toBeUndefined();
+      expect(translationPreviewUrl(job('done'))).toBeUndefined();
+      expect(
+        translationPreviewUrl({ ...translated('ready'), translation: undefined }),
+      ).toBeUndefined();
+      expect(translationPreviewUrl({ ...translated('done'), props: undefined })).toBeUndefined();
+    });
   });
   it('仅改画面/上下文不触发ASR，恢复原参数不被旧needsTranscription误阻止', () => {
     const source = {

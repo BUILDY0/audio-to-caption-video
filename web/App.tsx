@@ -39,6 +39,7 @@ import {
   canEditJob,
   canSetReview,
   canSetTranslation,
+  translationPreviewUrl,
   matchesJobFilter,
   draftSignature,
   hasAsrChanges,
@@ -1351,7 +1352,10 @@ export function App() {
                 {studioBusy ? '启动中…' : 'Remotion 工作台'}
               </button>
             </div>
-            <VideoPreview inputProps={previewProps} translationUrl={selected?.translation?.url} />
+            <VideoPreview
+              inputProps={previewProps}
+              translationUrl={translationPreviewUrl(selected)}
+            />
             <div className="preview-meta">
               <span className="format-badge">
                 {previewProps.width} × {previewProps.height} · {previewProps.fps} fps
