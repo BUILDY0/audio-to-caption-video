@@ -43,6 +43,7 @@ import {
   matchesJobFilter,
   draftSignature,
   hasAsrChanges,
+  hasUnsavedAsrRestore,
   transcriptionProblem,
   localUrl,
   captionProblem,
@@ -162,6 +163,7 @@ export function App() {
     editor && (!parsedForm.success || draftSignature(form, editor.lines) !== editor.baseline),
   );
   const asrChanged = Boolean(editing && hasAsrChanges(editing, form));
+  const asrRestorePending = Boolean(editing && hasUnsavedAsrRestore(editing, form, dirty));
   const asrProblem = transcriptionProblem(form, models, backend);
   const activeDraft = captionDraft?.jobId === editor?.jobId ? captionDraft : null;
   const captionDialogOpen = Boolean(captionForm && editor && editing?.props);
@@ -306,7 +308,13 @@ export function App() {
     return videoPropsSchema.parse({ ...previewProps, lines });
   }, [previewProps, activeDraft, editing]);
   function canLeave() {
-    return !lock && (!dirty || window.confirm('当前任务有未保存修改。放弃草稿并切换吗？'));
+    if (lock) return false;
+    if (!dirty) return true;
+    return window.confirm(
+      asrRestorePending
+        ? '转录参数已在编辑区改回，但还没有保存。放弃草稿后任务仍按已保存的（改过的）参数处理，开始任务时会重新转录并覆盖校对文本。建议先点「保存修改」把参数改回来。确定放弃并切换吗？'
+        : '当前任务有未保存修改。放弃草稿并切换吗？',
+    );
   }
   function newBatch() {
     if (!canLeave()) return;
@@ -1253,6 +1261,11 @@ export function App() {
                 )}
                 {asrChanged && (
                   <p className="help warning">转录参数已改变，请重新转录；不能直接渲染旧字幕。</p>
+                )}
+                {asrRestorePending && (
+                  <p className="help warning">
+                    转录参数已改回但尚未保存；点「保存修改」后任务才会按原参数处理。
+                  </p>
                 )}
                 <div className="action-row">
                   <button

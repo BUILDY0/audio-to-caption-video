@@ -72,10 +72,12 @@ export type Job = {
   createdAt: string;
   stem: string;
   outputStale?: boolean;
+  /** 由 settings / transcriptionConfig / props 派生的镜像值，任何写入路径都会重算。 */
   needsTranscription?: boolean;
   sourceCaptions?: Caption[];
-  transcriptionConfig?: Pick<FormSettings, 'backend' | 'modelId' | 'language' | 'speechStartSec'>;
+  transcriptionConfig?: TranscriptionConfig;
 };
+type TranscriptionConfig = Pick<FormSettings, 'backend' | 'modelId' | 'language' | 'speechStartSec'>;
 const transcriptionKeys = ['backend', 'modelId', 'language', 'speechStartSec'] as const;
 const runningStatuses: JobStatus[] = [
   'pending',
@@ -95,13 +97,29 @@ const postRenderStatuses: JobStatus[] = [
   'render-pending',
   'rendering',
 ];
-function getTranscriptionConfig(settings: FormSettings) {
+function getTranscriptionConfig(settings: FormSettings): TranscriptionConfig {
   return {
     backend: settings.backend,
     modelId: settings.modelId,
     language: settings.language,
     speechStartSec: settings.speechStartSec,
   };
+}
+function asrConfigChanged(config: TranscriptionConfig, settings: FormSettings) {
+  return transcriptionKeys.some((key) => settings[key] !== config[key]);
+}
+/** 与 web/ui-state.ts hasAsrChanges 同源：当前设置是否已偏离产生现有字幕的转录配置。 */
+function needsTranscription(job: Job) {
+  return (
+    !job.props ||
+    asrConfigChanged(job.transcriptionConfig ?? getTranscriptionConfig(job.settings), job.settings)
+  );
+}
+/** 去掉只影响转录的四项，用于判断成片内容是否真的需要重新渲染。 */
+function contentSettings(settings: FormSettings) {
+  const rest: Partial<FormSettings> = { ...settings };
+  for (const key of transcriptionKeys) delete rest[key];
+  return rest;
 }
 function validateSettings(settings: FormSettings) {
   for (const key of ['bgImage', 'titleImage'] as const) {
@@ -169,6 +187,8 @@ export class BatchQueue extends EventEmitter {
           job.stage = '服务重启，任务已中断';
           job.error = '可点击重试继续处理';
         }
+        // 旧队列里可能残留历史标记，载入时按当前设置重新派生。
+        job.needsTranscription = needsTranscription(job);
       }
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
@@ -191,6 +211,7 @@ export class BatchQueue extends EventEmitter {
   }
   private update(job: Job, patch: Partial<Job>) {
     Object.assign(job, patch);
+    job.needsTranscription = needsTranscription(job);
     this.emitChange();
   }
   submit(input: { files: { assetId: string; title?: string }[]; settings: unknown }) {
@@ -216,6 +237,7 @@ export class BatchQueue extends EventEmitter {
         stem: this.services.safeOutputName(asset.name) + '-' + id.slice(0, 8),
       };
     });
+    for (const job of newJobs) job.needsTranscription = needsTranscription(job);
     this.jobs.push(...newJobs);
     this.emitChange();
     this.pump();
@@ -360,7 +382,7 @@ export class BatchQueue extends EventEmitter {
     const settings = formSchema.parse(input.settings);
     validateSettings(settings);
     const config = job.transcriptionConfig ?? getTranscriptionConfig(job.settings);
-    const changed = transcriptionKeys.some((key) => settings[key] !== config[key]);
+    const changed = asrConfigChanged(config, settings);
     if (job.props && settings.speechStartSec * 1000 >= job.props.durationMs)
       throw new Error('语音起点不能超出音频时长');
     if (input.render && changed && !input.retranscribe)
@@ -376,17 +398,25 @@ export class BatchQueue extends EventEmitter {
     const props = job.props
       ? videoPropsSchema.parse({ ...job.props, ...settings, title: settings.title, lines })
       : undefined;
+    // 成片是否过期只看会影响渲染内容的改动；转录参数变化由派生的 needsTranscription 表达。
+    // 误改转录参数再改回来属于纯往返，不应把成片标为「旧版」或退回待渲染。
+    const contentChanged =
+      JSON.stringify(contentSettings(settings)) !== JSON.stringify(contentSettings(job.settings)) ||
+      JSON.stringify(props) !== JSON.stringify(job.props);
     const patch: Partial<Job> = {
       settings,
       title: settings.title,
       props,
       transcriptionConfig: config,
-      needsTranscription: changed || !props,
-      outputStale: Boolean(job.output) || job.outputStale,
-      status: props ? 'ready' : 'error',
-      stage: props ? '修改已保存，等待重新渲染' : '修改已保存，请重新转录',
+      outputStale: job.outputStale || (Boolean(job.output) && contentChanged),
+      status: props ? (contentChanged ? 'ready' : job.status) : 'error',
+      stage: props
+        ? contentChanged
+          ? '修改已保存，等待重新渲染'
+          : job.stage
+        : '修改已保存，请重新转录',
       error: undefined,
-      progress: props ? 40 : 0,
+      progress: props ? (contentChanged ? 40 : job.progress) : 0,
     };
     if (input.render) {
       const transcribe = input.retranscribe || !props;
@@ -428,7 +458,7 @@ export class BatchQueue extends EventEmitter {
     return this.edit(id, {
       settings: { ...job.settings, title: job.title },
       render: true,
-      retranscribe: job.needsTranscription || !job.props,
+      retranscribe: needsTranscription(job),
     });
   }
   cancel(id: string) {
@@ -614,7 +644,6 @@ export class BatchQueue extends EventEmitter {
         transcriptionMs: Date.now() - transcriptionStart,
         sourceCaptions: captions.map((c) => ({ ...c })),
         transcriptionConfig: getTranscriptionConfig(job.settings),
-        needsTranscription: false,
       });
       if (job.settings.review) {
         this.update(job, {

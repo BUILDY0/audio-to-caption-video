@@ -12,6 +12,7 @@ import {
   jobLabels,
   matchesJobFilter,
   hasAsrChanges,
+  hasUnsavedAsrRestore,
   backendModel,
   transcriptionProblem,
   draftSignature,
@@ -159,6 +160,29 @@ describe('本地GUI模式与动作', () => {
       false,
     );
     expect(hasAsrChanges(source, { ...defaultForm, language: 'es' })).toBe(true);
+  });
+  it('转录参数改回但未保存时提示，已保存或表单仍偏离时不提示', () => {
+    const source = {
+      ...job('done'),
+      needsTranscription: true,
+      props: videoPropsSchema.parse({ audioSrc: '/media/a.wav', durationMs: 1000, lines: [] }),
+      settings: { ...defaultForm, language: 'auto' },
+      transcriptionConfig: {
+        backend: defaultForm.backend,
+        modelId: defaultForm.modelId,
+        language: 'en',
+        speechStartSec: 0,
+      },
+    };
+    const restored = { ...defaultForm, language: 'en' };
+    expect(hasUnsavedAsrRestore(source, restored, true)).toBe(true);
+    expect(hasUnsavedAsrRestore(source, restored, false)).toBe(false);
+    expect(hasUnsavedAsrRestore({ ...source, settings: restored }, restored, true)).toBe(false);
+    expect(hasUnsavedAsrRestore(source, { ...restored, language: 'es' }, true)).toBe(false);
+    expect(hasUnsavedAsrRestore({ ...source, props: undefined }, restored, true)).toBe(false);
+    expect(
+      hasUnsavedAsrRestore({ ...source, transcriptionConfig: undefined }, restored, true),
+    ).toBe(false);
   });
   it('切换后端保留对应模型，不无条件重置small.en', () => {
     const form = { ...defaultForm, modelId: 'tiny.en' };

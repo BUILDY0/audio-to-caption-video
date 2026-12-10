@@ -284,6 +284,77 @@ describe('单任务编辑和重新渲染', () => {
     await until(() => job.status === 'done');
     expect(job.needsTranscription).toBe(false);
   });
+  it('转录参数改回后不残留待重新转录，重试只重新渲染', async () => {
+    let transcribeCalls = 0;
+    const queue = createQueue({
+      selectAdapter: async () => ({
+        adapter: {
+          id: 'whisper-cpp',
+          isAvailable: async () => true,
+          transcribe: async () => {
+            transcribeCalls++;
+            return [{ text: 'original', startMs: 0, endMs: 1000 }];
+          },
+        },
+        modelId: 'tiny.en',
+      }),
+    });
+    const [job] = queue.submit({
+      files: [{ assetId: 'a' }],
+      settings: { ...defaultForm, review: false },
+    });
+    await until(() => job.status === 'done');
+    expect(transcribeCalls).toBe(1);
+    queue.edit(job.id, { settings: { ...job.settings, language: 'auto' } });
+    expect(job.needsTranscription).toBe(true);
+    queue.edit(job.id, { settings: { ...job.settings, language: 'en' } });
+    expect(job.needsTranscription).toBe(false);
+    queue.retry(job.id);
+    await until(() => job.status === 'done');
+    expect(transcribeCalls).toBe(1);
+  });
+  it('转录参数纯往返不把成片标旧版，也不退回待渲染', async () => {
+    const queue = createQueue();
+    const [job] = queue.submit({
+      files: [{ assetId: 'a' }],
+      settings: { ...defaultForm, review: false },
+    });
+    await until(() => job.status === 'done');
+    const before = {
+      output: job.output,
+      stem: job.stem,
+      stage: job.stage,
+      progress: job.progress,
+    };
+    queue.edit(job.id, { settings: { ...job.settings, language: 'auto' } });
+    expect(job.outputStale).toBeFalsy();
+    expect(job.status).toBe('done');
+    queue.edit(job.id, { settings: { ...job.settings, language: 'en' } });
+    expect(job.outputStale).toBeFalsy();
+    expect(job.status).toBe('done');
+    expect(job.needsTranscription).toBe(false);
+    expect(job.output).toBe(before.output);
+    expect(job.stem).toBe(before.stem);
+    expect(job.stage).toBe(before.stage);
+    expect(job.progress).toBe(before.progress);
+  });
+  it('载入旧队列按当前设置重算待重新转录，不信任落盘历史标记', async () => {
+    const source = createQueue();
+    const [job] = source.submit({
+      files: [{ assetId: 'a' }],
+      settings: { ...defaultForm, review: false },
+    });
+    await until(() => job.status === 'done');
+    const snapshot = JSON.parse(JSON.stringify(job));
+    snapshot.needsTranscription = true;
+    const restored = createQueue({ readFile: (async () => JSON.stringify([snapshot])) as unknown as typeof readFileType });
+    await restored.load();
+    expect(restored.jobs[0].needsTranscription).toBe(false);
+    snapshot.settings.language = 'auto';
+    const drifted = createQueue({ readFile: (async () => JSON.stringify([snapshot])) as unknown as typeof readFileType });
+    await drifted.load();
+    expect(drifted.jobs[0].needsTranscription).toBe(true);
+  });
   it('处理中的任务不允许改设置', () => {
     const queue = createQueue();
     const [job] = queue.submit({ files: [{ assetId: 'a' }], settings: defaultForm });

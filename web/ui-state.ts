@@ -388,6 +388,14 @@ export function hasAsrChanges(job: Job, settings: FormSettings) {
     (key) => settings[key] !== source[key],
   );
 }
+/**
+ * 服务端保存的转录参数已偏离现有字幕的配置，而编辑区把它们改回去了但还没保存。
+ * 此时放弃草稿，任务会继续按已保存参数处理，开始任务时可能重新转录。
+ */
+export function hasUnsavedAsrRestore(job: Job, settings: FormSettings, dirty: boolean) {
+  if (!dirty || !job.props || !job.transcriptionConfig) return false;
+  return hasAsrChanges(job, job.settings) && !hasAsrChanges(job, settings);
+}
 export function transcriptionProblem(settings: FormSettings, models: Model[], backend?: Backend) {
   const model = models.find((m) => m.id === settings.modelId);
   if (!model) return '模型列表正在加载。';
