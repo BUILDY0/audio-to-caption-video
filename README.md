@@ -160,6 +160,45 @@ git commit -m "Describe changes"
 git push
 ```
 
+## 8. 服务端环境变量
+
+凭据与可选参数写在项目根 `.env.local`（或 `.env`），服务启动时由 Node 22 内置 `process.loadEnvFile` 按 `.env.local` → `.env` 顺序加载，**已存在的进程环境变量优先**，改完需重启服务。两个文件均被 `.gitignore` 排除：本机可在文件里写注释备忘，仓库内以本节为准。字符串配置统一 `.trim()`，空串等同未配置。
+
+### 百度翻译（三个文本翻译后端）
+
+| 变量 | 默认值 | 作用 |
+| --- | --- | --- |
+| `ACV_BAIDU_TRANSLATE_APPID` | 无（必填） | 三个端点共用；管理控制台 → 开发者信息 |
+| `ACV_BAIDU_TRANSLATE_API_KEY` | 空 | `baidu-llm` 的 Bearer 鉴权；控制台 → API Key 管理 |
+| `ACV_BAIDU_TRANSLATE_SECRET` | 空 | sign 密钥；`baidu` / `baidu-domain` 必需，`baidu-llm` 无 API Key 时回退用 |
+| `ACV_BAIDU_TRANSLATE_QPS` | `1` | 按端点封顶：`baidu` ≤100、`baidu-llm` ≤10、`baidu-domain` ≤5；非法值回落 1 |
+| `ACV_BAIDU_TRANSLATE_MODEL` | `nmt` | `baidu-llm`：`nmt` 为个人认证 100 万字符/月、`llm` 为 100 万字符一次性测试额度，其它值按 nmt |
+| `ACV_BAIDU_TRANSLATE_REFERENCE` | 空 | 翻译指令 ≤500 字符，仅 `MODEL=llm` 时有意义，超长直接报错 |
+| `ACV_BAIDU_TRANSLATE_DOMAIN` | `news` | `baidu-domain` 领域，可选 it / finance / machinery / senimed / novel / academic / aerospace / wiki / news / law / contract；非法值会列出可选值 |
+
+三个端点的额度、单价与 QPS 互不相通；额度、已用字符量与余额需登录 [百度翻译控制台总览](https://fanyi-api.baidu.com/manage/overview) 查看（Cookie 登录态，服务端不代查），「设置 → 翻译」后端状态列表下方与翻译弹窗也有入口。`baidu-domain` 只支持中文 / 英语目标语种。
+
+### 其它翻译后端
+
+| 变量 | 默认值 | 作用 |
+| --- | --- | --- |
+| `ACV_DEEPL_API_KEY` | 无 | 缺失时 `deepl` 后端显示不可用；免费端点 `api-free.deepl.com` |
+| `ACV_GOOGLE_TRANSLATE_API_KEY` | 空 | 空则用非公开免费端点；配置后走官方 Cloud Translation v2 |
+| `ACV_LOCAL_LLM_URL` | `http://127.0.0.1:11434/v1/chat/completions` | OpenAI 兼容的本机端点 |
+| `ACV_LOCAL_LLM_MODEL` | `qwen3:4b-instruct-2507-q4_K_M` | 本机模型名 |
+| `ACV_LOCAL_LLM_API_KEY` | 空 | 本机端点的 Bearer key |
+| `ACV_LOCAL_LLM_NO_THINK` | 启用 `/no_think` | 仅模型名含 `qwen3` 且不含 `instruct` 时生效；设 `0` 关闭 |
+| `ACV_TRANSLATE_GLOSSARY` | 空 | 注入本地 LLM prompt 的术语对照文本 |
+
+### 运行环境
+
+| 变量 | 默认值 | 作用 |
+| --- | --- | --- |
+| `ACV_PYTHON` | `.venv/Scripts/python.exe`（Windows）或 `.venv/bin/python`，否则 `python` | GPU ASR 桥接与 `npm run doctor --gpu` |
+| `ACV_START_WRAPPER` | 由 `scripts/start.ts` 自动注入 | 内部标记，不要手动配 |
+
+`HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` / `NODE_USE_ENV_PROXY` 由 `npm run start:proxy` 注入；`NODE_TLS_REJECT_UNAUTHORIZED` 若由 IDE / 终端注入，启动包装会在 spawn 子进程时剔除（代理启动除外），`npm run doctor` 会给出提示。
+
 源码沿用目标仓库 [MIT许可证](LICENSE)。字体有各自OFL许可证；Remotion商业使用许可以官方政策为准，MIT不替代依赖许可。
 
 更多：[架构](docs/design.md) · [模型与性能](docs/MODELS.md) · [CPU环境](docs/SETUP-CPU.md) · [GPU搭建](docs/SETUP-GPU.md) · [贡献](docs/CONTRIBUTING.md)。
