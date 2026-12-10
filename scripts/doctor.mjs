@@ -50,6 +50,11 @@ for (const port of [5173, 3001, 3002]) {
   });
   report(free ? 'OK' : 'WARN', '端口 ' + port + (free ? '可用' : '已占用（若已启动本项目可忽略）'));
 }
+if (process.env.NODE_TLS_REJECT_UNAUTHORIZED === '0')
+  report(
+    'WARN',
+    'NODE_TLS_REJECT_UNAUTHORIZED=0 会关闭 HTTPS 证书校验；npm run dev / npm run server 启动子进程时会自动清理（start:proxy 代理启动除外）',
+  );
 const cache = path.join(root, '.cache', 'audio-caption-tool');
 report('INFO', '模型缓存 ' + cache);
 try {

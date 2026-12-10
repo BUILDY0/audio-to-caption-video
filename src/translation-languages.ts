@@ -1,20 +1,21 @@
 /** Translation targets shared by the API route and the GUI. `code` is also used in SRT file names. */
 export const translationLanguages = [
-  { code: 'zh', label: '简体中文', deepl: 'ZH', google: 'zh-CN' },
-  { code: 'en', label: '英语', deepl: 'EN-US', google: 'en' },
-  { code: 'ja', label: '日语', deepl: 'JA', google: 'ja' },
-  { code: 'ko', label: '韩语', deepl: 'KO', google: 'ko' },
-  { code: 'es', label: '西班牙语', deepl: 'ES', google: 'es' },
-  { code: 'fr', label: '法语', deepl: 'FR', google: 'fr' },
-  { code: 'de', label: '德语', deepl: 'DE', google: 'de' },
-  { code: 'it', label: '意大利语', deepl: 'IT', google: 'it' },
-  { code: 'pt', label: '葡萄牙语（巴西）', deepl: 'PT-BR', google: 'pt-BR' },
-  { code: 'ru', label: '俄语', deepl: 'RU', google: 'ru' },
-  { code: 'nl', label: '荷兰语', deepl: 'NL', google: 'nl' },
-  { code: 'pl', label: '波兰语', deepl: 'PL', google: 'pl' },
-  { code: 'tr', label: '土耳其语', deepl: 'TR', google: 'tr' },
-  { code: 'id', label: '印尼语', deepl: 'ID', google: 'id' },
-  { code: 'uk', label: '乌克兰语', deepl: 'UK', google: 'uk' },
+  { code: 'zh', label: '简体中文', deepl: 'ZH', google: 'zh-CN', baidu: 'zh' },
+  { code: 'en', label: '英语', deepl: 'EN-US', google: 'en', baidu: 'en' },
+  { code: 'ja', label: '日语', deepl: 'JA', google: 'ja', baidu: 'jp' },
+  { code: 'ko', label: '韩语', deepl: 'KO', google: 'ko', baidu: 'kor' },
+  { code: 'es', label: '西班牙语', deepl: 'ES', google: 'es', baidu: 'spa' },
+  { code: 'fr', label: '法语', deepl: 'FR', google: 'fr', baidu: 'fra' },
+  { code: 'de', label: '德语', deepl: 'DE', google: 'de', baidu: 'de' },
+  { code: 'it', label: '意大利语', deepl: 'IT', google: 'it', baidu: 'it' },
+  // Baidu's common language list has only `pt`; the pt-BR variant needs the enterprise edition.
+  { code: 'pt', label: '葡萄牙语（巴西）', deepl: 'PT-BR', google: 'pt-BR', baidu: 'pt' },
+  { code: 'ru', label: '俄语', deepl: 'RU', google: 'ru', baidu: 'ru' },
+  { code: 'nl', label: '荷兰语', deepl: 'NL', google: 'nl', baidu: 'nl' },
+  { code: 'pl', label: '波兰语', deepl: 'PL', google: 'pl', baidu: 'pl' },
+  { code: 'tr', label: '土耳其语', deepl: 'TR', google: 'tr', baidu: 'tr' },
+  { code: 'id', label: '印尼语', deepl: 'ID', google: 'id', baidu: 'id' },
+  { code: 'uk', label: '乌克兰语', deepl: 'UK', google: 'uk', baidu: 'ukr' },
 ] as const;
 export type TranslationLanguage = (typeof translationLanguages)[number]['code'];
 /** Tuple form for zod enums in formSchema; keeps one source of truth for codes. */
@@ -29,18 +30,43 @@ export const translationBackends = [
     label: 'DeepL 在线翻译',
     short: 'DeepL',
     hint: '质量稳定、速度快；需 ACV_DEEPL_API_KEY，字幕文本会发送给第三方。',
+    privacy: '使用 DeepL 在线翻译，字幕文本会发送给第三方；',
   },
   {
     id: 'local-llm',
     label: '本地 LLM（离线）',
     short: '本地 LLM',
     hint: 'OpenAI 兼容的本机端点，可带上下文与术语表；文本不出网，速度取决于本机模型。',
+    privacy: '使用本机 LLM，字幕文本不出网；',
   },
   {
     id: 'google',
     label: '谷歌翻译',
     short: '谷歌',
     hint: '未配置 key 时用非公开免费端点（可能限流）；配置 ACV_GOOGLE_TRANSLATE_API_KEY 后走官方 Cloud Translation v2（每月前 50 万字符免费）。字幕文本会发送给 Google。',
+    privacy:
+      '使用谷歌翻译，字幕文本会发送给 Google；未配置 API key 时用非公开免费端点，可能限流；',
+  },
+  {
+    id: 'baidu',
+    label: '百度翻译',
+    short: '百度',
+    hint: '通用翻译 API 需 ACV_BAIDU_TRANSLATE_APPID / ACV_BAIDU_TRANSLATE_SECRET；标准版 QPS=1，可设 ACV_BAIDU_TRANSLATE_QPS 匹配高级版；单次请求 6000 bytes，标准版仅开放 28 种常见语种。字幕文本会发送给百度。',
+    privacy: '使用百度通用翻译 API，字幕文本会发送给百度；',
+  },
+  {
+    id: 'baidu-llm',
+    label: '百度大模型翻译',
+    short: '百度大模型',
+    hint: '大模型文本翻译 API 需 ACV_BAIDU_TRANSLATE_APPID 与 ACV_BAIDU_TRANSLATE_API_KEY（也兼容 sign，此时才需密钥）；ACV_BAIDU_TRANSLATE_MODEL 默认 nmt（个人认证 100 万字符/月），llm 为 100 万一次性测试额度；ACV_BAIDU_TRANSLATE_REFERENCE 可定制风格。QPS 上限 10，字幕文本会发送给百度。',
+    privacy: '使用百度大模型文本翻译，字幕文本会发送给百度；',
+  },
+  {
+    id: 'baidu-domain',
+    label: '百度领域翻译',
+    short: '百度领域',
+    hint: '领域文本翻译 API 需 APPID / 密钥与 ACV_BAIDU_TRANSLATE_DOMAIN（11 个领域，默认 news）；只支持中文 / 英语目标语种，每月 50 万免费字符、超出 69 元/百万字符、QPS=5。字幕文本会发送给百度。',
+    privacy: '使用百度领域文本翻译，字幕文本会发送给百度；',
   },
 ] as const;
 export type TranslationBackend = (typeof translationBackends)[number]['id'];
@@ -67,12 +93,15 @@ export function isTranslationBackend(value: string): value is TranslationBackend
 export function isTranslationLanguage(value: string): value is TranslationLanguage {
   return translationLanguages.some((language) => language.code === value);
 }
-/** DeepL and Google target language codes differ from the short codes used in file names. */
+/** Online backends use their own target language codes rather than the short file-name codes. */
 export function deeplLanguage(code: TranslationLanguage) {
   return translationLanguages.find((language) => language.code === code)!.deepl;
 }
 export function googleLanguage(code: TranslationLanguage) {
   return translationLanguages.find((language) => language.code === code)!.google;
+}
+export function baiduLanguage(code: TranslationLanguage) {
+  return translationLanguages.find((language) => language.code === code)!.baidu;
 }
 /** Used by operation labels so adding a backend never prints another backend's name. */
 export function translationBackendShort(id: string) {

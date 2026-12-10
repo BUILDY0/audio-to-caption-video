@@ -45,7 +45,7 @@ export type CaptionMergeRecord = {
 };
 /** <首段名>-captions-<时间>.srt，以及可选的 <首段名>-captions-<时间>.<语言>.<后端>.srt。 */
 export const CAPTION_MERGE_NAME =
-  /^[^/\\\x00-\x1f]*-captions-\d{8}-\d{6}(?:\.[a-z]{2}\.(?:deepl|local-llm|google))?\.srt$/;
+  /^[^/\\\x00-\x1f]*-captions-\d{8}-\d{6}(?:\.[a-z]{2}\.(?:deepl|local-llm|google|baidu|baidu-llm|baidu-domain))?\.srt$/;
 const CAPTION_MERGE_FILE = path.join(DATA, 'caption-merges.json');
 type MergeTranslation = { targetLanguage: string; backend: TranslationBackend };
 type CreateOptions = { mergeId?: string; durations?: number[] };

@@ -71,6 +71,10 @@ export async function buildApp() {
       process.loadEnvFile(path.join(ROOT, name));
     } catch {}
   }
+  if (process.env.NODE_TLS_REJECT_UNAUTHORIZED === '0' && !process.env.NODE_USE_ENV_PROXY)
+    console.warn(
+      '检测到 NODE_TLS_REJECT_UNAUTHORIZED=0（HTTPS 证书校验被关闭）；建议用 npm run dev / npm run server 启动以自动清理',
+    );
   await initPaths();
   await loadAssets();
   await loadPresetAssets();

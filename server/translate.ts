@@ -6,6 +6,9 @@ import {
   type TranslationBackendStatus,
   type TranslationLanguage,
 } from '../src/translation-languages';
+import { probeBaidu, translateWithBaidu } from './translate-baidu';
+import { probeBaiduDomain, translateWithBaiduDomain } from './translate-baidu-domain';
+import { probeBaiduLlm, translateWithBaiduLlm } from './translate-baidu-llm';
 import { probeDeepLUsage, translateWithDeepL } from './translate-deepl';
 import { probeGoogle, translateWithGoogle } from './translate-google';
 import { probeLocalLlm, translateWithLocalLlm } from './translate-local-llm';
@@ -24,6 +27,9 @@ export const translators: Record<TranslationBackend, Translator> = {
   deepl: { id: 'deepl', translate: translateWithDeepL },
   'local-llm': { id: 'local-llm', translate: translateWithLocalLlm },
   google: { id: 'google', translate: translateWithGoogle },
+  baidu: { id: 'baidu', translate: translateWithBaidu },
+  'baidu-llm': { id: 'baidu-llm', translate: translateWithBaiduLlm },
+  'baidu-domain': { id: 'baidu-domain', translate: translateWithBaiduDomain },
 };
 export function getTranslator(id: TranslationBackend): Translator {
   const translator = translators[id];
@@ -32,26 +38,30 @@ export function getTranslator(id: TranslationBackend): Translator {
 }
 /** Backends are probed independently so one being offline never disables the others. */
 export async function probeTranslators(): Promise<TranslationBackendStatus[]> {
-  const [local, usage, google] = await Promise.all([
+  const [local, usage, google, baidu, baiduLlm, baiduDomain] = await Promise.all([
     probeLocalLlm(),
     probeDeepLUsage(),
     probeGoogle(),
+    probeBaidu(),
+    probeBaiduLlm(),
+    probeBaiduDomain(),
   ]);
   const configured = Boolean(process.env.ACV_DEEPL_API_KEY?.trim());
-  return translationBackends.map((backend) => {
-    if (backend.id === 'deepl')
-      return {
-        id: backend.id,
-        label: backend.label,
-        available: configured,
-        reason: configured
-          ? '已配置 ACV_DEEPL_API_KEY（免费端点 api-free.deepl.com）'
-          : '未配置 ACV_DEEPL_API_KEY，请在 .env.local 中设置后重启服务',
-        ...(usage ? { usage } : {}),
-      };
-    if (backend.id === 'google') return { id: backend.id, label: backend.label, ...google };
-    return { id: backend.id, label: backend.label, ...local };
-  });
+  const probes: Record<TranslationBackend, Omit<TranslationBackendStatus, 'id' | 'label'>> = {
+    deepl: {
+      available: configured,
+      reason: configured
+        ? '已配置 ACV_DEEPL_API_KEY（免费端点 api-free.deepl.com）'
+        : '未配置 ACV_DEEPL_API_KEY，请在 .env.local 中设置后重启服务',
+      ...(usage ? { usage } : {}),
+    },
+    'local-llm': local,
+    google,
+    baidu,
+    'baidu-llm': baiduLlm,
+    'baidu-domain': baiduDomain,
+  };
+  return translationBackends.map(({ id, label }) => ({ id, label, ...probes[id] }));
 }
 
 /** A translated segment must stay one SRT cue: no newlines, no extra whitespace. */

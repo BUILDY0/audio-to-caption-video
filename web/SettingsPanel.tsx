@@ -560,6 +560,17 @@ export function SettingsPanel({
                   </Fragment>
                 );
               })}
+              <p className="help break-word">
+                百度三个后端的额度、已用字符量与余额需在控制台登录后查看（Cookie 登录态，本项目不代查、不保存登录凭据）。
+                <a
+                  className="text-button"
+                  href="https://fanyi-api.baidu.com/manage/overview"
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  打开百度翻译控制台总览 ↗
+                </a>
+              </p>
               <details className="advanced">
                 <summary>本地 LLM 配置</summary>
                 <p className="help break-word">
@@ -580,6 +591,30 @@ export function SettingsPanel({
                   ACV_GOOGLE_TRANSLATE_API_KEY 并重启服务后改走官方 Cloud Translation v2，需要
                   Google Cloud 项目并启用结算；按送入字符计费，每月前 50 万字符以 $10
                   赠金覆盖，超出约 $20 / 百万字符，源语言自动检测不额外收费。
+                </p>
+              </details>
+              <details className="advanced">
+                <summary>百度翻译配置</summary>
+                <p className="help break-word">
+                  通用翻译 API https://fanyi-api.baidu.com/api/trans/vip/translate 需 APPID
+                  与密钥：在 .env.local 写入 ACV_BAIDU_TRANSLATE_APPID 与
+                  ACV_BAIDU_TRANSLATE_SECRET 后重启服务，服务端按 appid+q+salt+密钥 生成 MD5
+                  签名、源语言自动检测。标准版 QPS=1，认证为高级版/尊享版后可设
+                  ACV_BAIDU_TRANSLATE_QPS 为 10 / 100；单次 q 不超过 6000 bytes，标准版仅开放
+                  28 种常见语种（土耳其语、印尼语、乌克兰语等需尊享版，葡萄牙语只有 pt）。通用文本翻译高级版每月 100 万免费字符、超出 49 元/百万字符，字幕文本会发送给百度。
+                </p>
+                <p className="help break-word">
+                  大模型文本翻译 https://fanyi-api.baidu.com/ait/api/aiTextTranslate 用
+                  ACV_BAIDU_TRANSLATE_API_KEY 作 Bearer 鉴权（未配置时回退 sign），仍需要 APPID；
+                  ACV_BAIDU_TRANSLATE_MODEL 默认 nmt（个人认证 100 万字符/月），llm 为 100
+                  万字符一次性测试额度；ACV_BAIDU_TRANSLATE_REFERENCE 可写风格指令（≤500 字符）。该接口 QPS 上限 10；用 API Key 时不需要密钥（appid+q+salt+密钥 的 sign 步骤只属于 sign 鉴权），但 ACV_BAIDU_TRANSLATE_APPID 仍是必填。
+                </p>
+                <p className="help break-word">
+                  领域文本翻译 https://fanyi-api.baidu.com/api/trans/vip/fieldtranslate 的签名多一段
+                  domain（appid+q+salt+domain+密钥）；ACV_BAIDU_TRANSLATE_DOMAIN 默认 news，可选 it、finance、machinery、senimed、novel、academic、aerospace、wiki、news、law、contract，只支持中文 / 英语目标语种，每月 50 万免费字符、超出 69 元/百万字符、QPS=5。三个端点的额度与计费互不相通，字幕文本都会发送给百度。
+                </p>
+                <p className="help break-word">
+                  额度、已用字符量与余额的查询入口在本页后端状态列表下方；控制台用 Cookie 登录态，本项目不代查、不保存登录凭据。
                 </p>
               </details>
             </section>

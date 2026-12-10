@@ -22,6 +22,7 @@ const noProxy = [
     'localhost',
     '::1',
     'api-free.deepl.com',
+    'fanyi-api.baidu.com',
   ]),
 ].join(',');
 const env = {

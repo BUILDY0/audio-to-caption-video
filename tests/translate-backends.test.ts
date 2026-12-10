@@ -15,6 +15,9 @@ describe('translator registry', () => {
       'deepl',
       'local-llm',
       'google',
+      'baidu',
+      'baidu-llm',
+      'baidu-domain',
     ]);
     expect(Object.keys(translators).sort()).toEqual(translationBackends.map((b) => b.id).sort());
     for (const backend of translationBackends)
@@ -25,16 +28,26 @@ describe('translator registry', () => {
     expect(isTranslationBackend('deepl')).toBe(true);
     expect(isTranslationBackend('local-llm')).toBe(true);
     expect(isTranslationBackend('google')).toBe(true);
+    expect(isTranslationBackend('baidu')).toBe(true);
+    expect(isTranslationBackend('baidu-llm')).toBe(true);
+    expect(isTranslationBackend('baidu-domain')).toBe(true);
     expect(isTranslationBackend('deepl-pro')).toBe(false);
     expect(() => getTranslator('unknown' as never)).toThrow('未知的翻译后端');
   });
 
-  it('probes all three backends independently', async () => {
-    // Keep the Google probe (and the local LLM probe) off the real network.
+  it('probes all six backends independently', async () => {
+    // Keep the online probes (and the local LLM probe) off the real network.
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 429 })));
     const statuses = await probeTranslators();
     vi.unstubAllGlobals();
-    expect(statuses.map((status) => status.id)).toEqual(['deepl', 'local-llm', 'google']);
+    expect(statuses.map((status) => status.id)).toEqual([
+      'deepl',
+      'local-llm',
+      'google',
+      'baidu',
+      'baidu-llm',
+      'baidu-domain',
+    ]);
     for (const status of statuses) {
       expect(typeof status.available).toBe('boolean');
       expect(typeof status.reason).toBe('string');
@@ -144,6 +157,10 @@ describe('DeepL usage probe', () => {
     expect(statuses[1].available).toBe(true);
     expect(statuses[2].usage).toBeUndefined();
     expect(statuses[2].available).toBe(false);
+    expect(statuses[3].usage).toBeUndefined();
+    expect(statuses[3].reason).toContain('ACV_BAIDU_TRANSLATE_APPID');
+    expect(statuses[4].usage).toBeUndefined();
+    expect(statuses[5].usage).toBeUndefined();
   });
 });
 

@@ -1,0 +1,241 @@
+import { createHash } from 'node:crypto';
+import { CAPTION_MERGE_NAME } from '../server/caption-merge';
+import {
+  BAIDU_DOMAIN_ENDPOINT,
+  BAIDU_DOMAIN_MAX_QPS,
+  BAIDU_DOMAINS,
+  baiduDomainBody,
+  baiduDomainConfig,
+  baiduDomainSign,
+  probeBaiduDomain,
+  translateWithBaiduDomain,
+} from '../server/translate-baidu-domain';
+import {
+  BAIDU_LLM_ENDPOINT,
+  BAIDU_LLM_ERROR_HINTS,
+  BAIDU_LLM_MAX_QPS,
+  baiduLlmBody,
+  baiduLlmConfig,
+  baiduLlmHeaders,
+  baiduLlmPayload,
+  probeBaiduLlm,
+  translateWithBaiduLlm,
+} from '../server/translate-baidu-llm';
+import { alignBaidu } from '../server/translate-baidu-core';
+import { isTranslationBackend, translationBackends } from '../src/translation-languages';
+
+const APPID = '2026121000000001';
+const SECRET = 'test-secret';
+const reply = (payload: unknown) => ({ ok: true, status: 200, json: async () => payload });
+const rows = (chunk: string[]) => ({
+  trans_result: chunk.map((src) => ({ src, dst: '译:' + src })),
+});
+const qOf = (body: URLSearchParams | string) =>
+  typeof body === 'string' ? (JSON.parse(body) as { q: string }).q : body.get('q')!;
+/** Echoes the newline-separated q back as perfectly aligned trans_result rows. */
+const echo = (_url: unknown, init: { body: URLSearchParams | string }) =>
+  reply(rows(qOf(init.body).split('\n')));
+
+beforeEach(() => {
+  process.env.ACV_BAIDU_TRANSLATE_APPID = APPID;
+  process.env.ACV_BAIDU_TRANSLATE_SECRET = SECRET;
+  process.env.ACV_BAIDU_TRANSLATE_API_KEY = 'test-api-key';
+  process.env.ACV_BAIDU_TRANSLATE_QPS = '100';
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  for (const name of [
+    'ACV_BAIDU_TRANSLATE_APPID',
+    'ACV_BAIDU_TRANSLATE_SECRET',
+    'ACV_BAIDU_TRANSLATE_API_KEY',
+    'ACV_BAIDU_TRANSLATE_QPS',
+    'ACV_BAIDU_TRANSLATE_MODEL',
+    'ACV_BAIDU_TRANSLATE_REFERENCE',
+    'ACV_BAIDU_TRANSLATE_DOMAIN',
+  ])
+    delete process.env[name];
+});
+
+describe('three baidu text translation backends', () => {
+  it('declares both new backends and accepts their SRT names', () => {
+    expect(translationBackends.map((backend) => backend.id)).toEqual([
+      'deepl',
+      'local-llm',
+      'google',
+      'baidu',
+      'baidu-llm',
+      'baidu-domain',
+    ]);
+    expect(isTranslationBackend('baidu-llm')).toBe(true);
+    expect(isTranslationBackend('baidu-domain')).toBe(true);
+    expect(CAPTION_MERGE_NAME.test('a-captions-20261209-120000.zh.baidu-llm.srt')).toBe(true);
+    expect(CAPTION_MERGE_NAME.test('a-captions-20261209-120000.zh.baidu-domain.srt')).toBe(true);
+    expect(BAIDU_LLM_MAX_QPS).toBe(10);
+    expect(BAIDU_DOMAIN_MAX_QPS).toBe(5);
+  });
+});
+
+describe('大模型文本翻译 (API Key)', () => {
+  it('defaults to nmt and signs only when the API Key is absent', () => {
+    const config = baiduLlmConfig();
+    expect(config).toEqual({
+      appid: APPID,
+      apiKey: 'test-api-key',
+      secret: SECRET,
+      model: 'nmt',
+      reference: '',
+      qps: 100,
+    });
+    expect(baiduLlmHeaders(config)).toEqual({
+      'Content-Type': 'application/json',
+      Authorization: 'Bearer test-api-key',
+    });
+    const payload = baiduLlmPayload(['Hello', 'World'], 'ja', config, '123');
+    expect(payload).toEqual({
+      appid: APPID,
+      q: 'Hello\nWorld',
+      from: 'auto',
+      to: 'jp',
+      model_type: 'nmt',
+    });
+    expect(baiduLlmBody(['Hello', 'World'], 'ja', config, '123')).toBe(JSON.stringify(payload));
+
+    delete process.env.ACV_BAIDU_TRANSLATE_API_KEY;
+    const signConfig = baiduLlmConfig();
+    expect(baiduLlmHeaders(signConfig)).toEqual({
+      'Content-Type': 'application/x-www-form-urlencoded',
+    });
+    const signed = baiduLlmPayload(['Hello'], 'zh', signConfig, '123');
+    expect(signed.salt).toBe('123');
+    expect(signed.sign).toBe(
+      createHash('md5').update(APPID + 'Hello' + '123' + SECRET, 'utf8').digest('hex'),
+    );
+    expect(baiduLlmBody(['Hello'], 'zh', signConfig, '123')).toBeInstanceOf(URLSearchParams);
+  });
+
+  it('posts a JSON Bearer request and parses trans_result in order', async () => {
+    const fetchMock = vi.fn(echo);
+    vi.stubGlobal('fetch', fetchMock);
+    const progress: number[] = [];
+    expect(await translateWithBaiduLlm(['Hello', 'World'], 'zh', (r) => progress.push(r))).toEqual([
+      '译:Hello',
+      '译:World',
+    ]);
+    const [url, init] = fetchMock.mock.calls[0] as [
+      string,
+      { body: string; headers: Record<string, string> },
+    ];
+    expect(url).toBe(BAIDU_LLM_ENDPOINT);
+    expect(init.headers.Authorization).toBe('Bearer test-api-key');
+    const body = JSON.parse(init.body);
+    expect(body.q).toBe('Hello\nWorld');
+    expect(body.model_type).toBe('nmt');
+    expect(body.to).toBe('zh');
+    expect(body.from).toBe('auto');
+    expect(body.sign).toBeUndefined();
+    expect(progress).toEqual([1]);
+  });
+
+  it('honours model and reference, and rejects an overlong instruction', async () => {
+    process.env.ACV_BAIDU_TRANSLATE_MODEL = 'llm';
+    process.env.ACV_BAIDU_TRANSLATE_REFERENCE = '采用意译';
+    const fetchMock = vi.fn(echo);
+    vi.stubGlobal('fetch', fetchMock);
+    expect(await translateWithBaiduLlm(['Hello'], 'zh')).toEqual(['译:Hello']);
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body as string)).toMatchObject({
+      model_type: 'llm',
+      reference: '采用意译',
+    });
+    process.env.ACV_BAIDU_TRANSLATE_REFERENCE = 'x'.repeat(501);
+    await expect(translateWithBaiduLlm(['Hello'], 'zh')).rejects.toThrow('500 字符');
+  });
+
+  it('explains LLM-only error codes', () => {
+    expect(() => alignBaidu({ error_code: '59004' }, ['A'], BAIDU_LLM_ERROR_HINTS)).toThrow(
+      'QPS 超限',
+    );
+    expect(() => alignBaidu({ error_code: '58004' }, ['A'], BAIDU_LLM_ERROR_HINTS)).toThrow(
+      'ACV_BAIDU_TRANSLATE_MODEL',
+    );
+    expect(() => alignBaidu({ error_code: '54001' }, ['A'], BAIDU_LLM_ERROR_HINTS)).toThrow(
+      'token 错误',
+    );
+  });
+
+  it('probes with a tiny Bearer request and stays offline without credentials', async () => {
+    const fetchMock = vi.fn(echo);
+    vi.stubGlobal('fetch', fetchMock);
+    const status = await probeBaiduLlm();
+    expect(status.available).toBe(true);
+    expect(status.reason).toContain('nmt');
+    expect(status.reason).toContain('100 万');
+    expect((fetchMock.mock.calls[0][0] as string)).toBe(BAIDU_LLM_ENDPOINT);
+    expect(qOf(fetchMock.mock.calls[0][1].body)).toBe('Hello');
+    vi.stubGlobal('fetch', vi.fn(async () => reply({ error_code: '54001' })));
+    expect((await probeBaiduLlm()).reason).toContain('token 错误');
+    delete process.env.ACV_BAIDU_TRANSLATE_APPID;
+    delete process.env.ACV_BAIDU_TRANSLATE_API_KEY;
+    const offline = vi.fn(echo);
+    vi.stubGlobal('fetch', offline);
+    expect((await probeBaiduLlm()).reason).toContain('ACV_BAIDU_TRANSLATE_APPID');
+    expect(offline).not.toHaveBeenCalled();
+  });
+});
+
+describe('领域文本翻译 (domain sign)', () => {
+  it('signs appid+q+salt+domain+密钥 and maps the target code', () => {
+    const config = baiduDomainConfig();
+    expect(config.domain).toBe('news');
+    expect(BAIDU_DOMAINS).toHaveLength(11);
+    expect(BAIDU_DOMAINS).toContain('senimed');
+    const body = baiduDomainBody(['Hello', 'World'], 'en', config, '123');
+    expect(body.get('q')).toBe('Hello\nWorld');
+    expect(body.get('from')).toBe('auto');
+    expect(body.get('to')).toBe('en');
+    expect(body.get('domain')).toBe('news');
+    expect(body.get('sign')).toBe(baiduDomainSign(APPID, 'Hello\nWorld', '123', 'news', SECRET));
+    expect(body.get('sign')).toBe(
+      createHash('md5').update(APPID + 'Hello\nWorld' + '123' + 'news' + SECRET, 'utf8').digest('hex'),
+    );
+  });
+
+  it('posts form-encoded cues and parses trans_result in order', async () => {
+    const fetchMock = vi.fn(echo);
+    vi.stubGlobal('fetch', fetchMock);
+    const progress: number[] = [];
+    expect(await translateWithBaiduDomain(['Hello'], 'zh', (r) => progress.push(r))).toEqual([
+      '译:Hello',
+    ]);
+    expect((fetchMock.mock.calls[0][0] as string)).toBe(BAIDU_DOMAIN_ENDPOINT);
+    expect((fetchMock.mock.calls[0][1].body as URLSearchParams).get('domain')).toBe('news');
+    expect(progress).toEqual([1]);
+  });
+
+  it('rejects unsupported target languages and domain names', async () => {
+    const fetchMock = vi.fn(echo);
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(translateWithBaiduDomain(['Hello'], 'ja')).rejects.toThrow('中文 / 英语');
+    process.env.ACV_BAIDU_TRANSLATE_DOMAIN = 'medicine';
+    await expect(translateWithBaiduDomain(['Hello'], 'zh')).rejects.toThrow(
+      'ACV_BAIDU_TRANSLATE_DOMAIN',
+    );
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('probes with a tiny domain request and stays offline without credentials', async () => {
+    const fetchMock = vi.fn(echo);
+    vi.stubGlobal('fetch', fetchMock);
+    const status = await probeBaiduDomain();
+    expect(status.available).toBe(true);
+    expect(status.reason).toContain('news');
+    expect(status.reason).toContain('50 万');
+    expect(qOf(fetchMock.mock.calls[0][1].body)).toBe('Hello');
+    delete process.env.ACV_BAIDU_TRANSLATE_APPID;
+    delete process.env.ACV_BAIDU_TRANSLATE_SECRET;
+    const offline = vi.fn(echo);
+    vi.stubGlobal('fetch', offline);
+    expect((await probeBaiduDomain()).reason).toContain('ACV_BAIDU_TRANSLATE_APPID');
+    expect(offline).not.toHaveBeenCalled();
+  });
+});

@@ -10,10 +10,10 @@ const uploads = path.join(DATA, 'uploads');
 const out = path.join(root, 'out');
 const DAY_MS = 24 * 3600 * 1000;
 // 译文 SRT 形如 <stem>.<语言简写>.<后端>.srt；只有 job.translation.url 仍被引用时会保留。
-const TRANSLATED_SRT = /\.[a-z]{2}\.(?:deepl|local-llm|google)\.srt$/;
+const TRANSLATED_SRT = /\.[a-z]{2}\.(?:deepl|local-llm|google|baidu|baidu-llm|baidu-domain)\.srt$/;
 // Keep in sync with CAPTION_MERGE_NAME in server/caption-merge.ts.
 const CAPTION_MERGE_NAME =
-  /^[^/\\\x00-\x1f]*-captions-\d{8}-\d{6}(?:\.[a-z]{2}\.(?:deepl|local-llm|google))?\.srt$/;
+  /^[^/\\\x00-\x1f]*-captions-\d{8}-\d{6}(?:\.[a-z]{2}\.(?:deepl|local-llm|google|baidu|baidu-llm|baidu-domain))?\.srt$/;
 const args = new Set(process.argv.slice(2));
 const allowed = ['--jobs', '--uploads', '--outputs', '--apply', '--all'];
 const usage = () =>

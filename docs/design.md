@@ -42,7 +42,7 @@ pending → normalizing → transcribing → awaiting-review → render-pending 
 
 任务行「删除」在 GUI 二次确认后调用 `/api/jobs/:id/delete`；`BatchQueue.remove()` 先 abort 进行中的计算，再从 `jobs` 移除并 `emitChange()` 落盘，`running` / `active` / `controllers` 交由 `pump()` 的 `finally` 清理。孤立 `execute` 只会 `update` 游离对象，不会再写回队列；产生的成片/SRT/上传音频由 `scripts/cleanup.mjs` 按剩余任务引用回收，不即时删盘。
 
-任务行「翻译」调用 `/api/jobs/:id/translate`（body 带 `targetLanguage` 与 `backend`）；`server/translate.ts` 用 `Translator` 接口注册三个独立 provider：`server/translate-deepl.ts`（免费计划端点 `api-free.deepl.com`）、`server/translate-google.ts`（官方 v2 / 非公开免费端点双分支，见「谷歌翻译后端」）与 `server/translate-local-llm.ts`（OpenAI 兼容本机端点，分批带前文与术语表、严格校验 1:1 JSON 数组（模型漏条目时自动二分拆批重译，仍不一致才报错取消另存）；对 Qwen3 默认在 user 消息加 `/no_think` 关闭思考模式（OpenAI 兼容端点会忽略 `think` 参数），可用 `ACV_LOCAL_LLM_NO_THINK=0` 关闭）。`GET /api/translate/backends` 独立探测三者可用性，GUI「设置 → 翻译」配置目标语言与后端（进入 `FormSettings`，后端选择另存 `localStorage` 作为弹窗默认值）；任务行「翻译」打开 `web/TranslateDialog.tsx` 居中小弹窗（复用 `.modal-overlay` / `.dialog-footer`，支持 Escape 关闭、焦点循环、body 滚动锁定），弹窗内可一并选目标语言与后端、查看各后端探测状态，提交后才调用翻译接口。`BatchQueue.translate()` 从注册表取 provider（可经 `queueServices.getTranslator` 注入），读取 `job.props.lines`，`applyTranslations()` 保持段数与时间轴 1:1、只替换 `text`，再用 `toSrt()` 另存 `out/<stem>.<语言>.<后端>.srt`，引用（含 `backend`）写入 `job.translation` 并随 `emitChange()` 落盘；一个任务只有一份关联译文，不区分本地与联网后端，新生成的覆盖旧关联（`load()` 会把旧版 `translations[]` 按 `createdAt` 迁移成最新一条），任务行下载入口显示 `SRT(<语言简写>)`。凭据由服务启动时 `process.loadEnvFile` 从 `.env.local` / `.env` 加载。手动翻译不修改 `props.lines`、不进入 `pump()` 队列、不触发渲染；同一任务用 `translating` 内存集合防重复点击。
+任务行「翻译」调用 `/api/jobs/:id/translate`（body 带 `targetLanguage` 与 `backend`）；`server/translate.ts` 用 `Translator` 接口注册四个独立 provider：`server/translate-deepl.ts`（免费计划端点 `api-free.deepl.com`）、`server/translate-google.ts`（官方 v2 / 非公开免费端点双分支，见「谷歌翻译后端」）、`server/translate-baidu.ts`（通用翻译 API 的 MD5 签名与 QPS 节流，见「百度翻译后端」）与 `server/translate-local-llm.ts`（OpenAI 兼容本机端点，分批带前文与术语表、严格校验 1:1 JSON 数组（模型漏条目时自动二分拆批重译，仍不一致才报错取消另存）；对 Qwen3 默认在 user 消息加 `/no_think` 关闭思考模式（OpenAI 兼容端点会忽略 `think` 参数），可用 `ACV_LOCAL_LLM_NO_THINK=0` 关闭）。`GET /api/translate/backends` 独立探测四者可用性，GUI「设置 → 翻译」配置目标语言与后端（进入 `FormSettings`，后端选择另存 `localStorage` 作为弹窗默认值）；任务行「翻译」打开 `web/TranslateDialog.tsx` 居中小弹窗（复用 `.modal-overlay` / `.dialog-footer`，支持 Escape 关闭、焦点循环、body 滚动锁定），弹窗内可一并选目标语言与后端、查看各后端探测状态，提交后才调用翻译接口。`BatchQueue.translate()` 从注册表取 provider（可经 `queueServices.getTranslator` 注入），读取 `job.props.lines`，`applyTranslations()` 保持段数与时间轴 1:1、只替换 `text`，再用 `toSrt()` 另存 `out/<stem>.<语言>.<后端>.srt`，引用（含 `backend`）写入 `job.translation` 并随 `emitChange()` 落盘；一个任务只有一份关联译文，不区分本地与联网后端，新生成的覆盖旧关联（`load()` 会把旧版 `translations[]` 按 `createdAt` 迁移成最新一条），任务行下载入口显示 `SRT(<语言简写>)`。凭据由服务启动时 `process.loadEnvFile` 从 `.env.local` / `.env` 加载。手动翻译不修改 `props.lines`、不进入 `pump()` 队列、不触发渲染；同一任务用 `translating` 内存集合防重复点击。
 
 与手动入口并列的**调度翻译**：`settings.translateAfterRender` 开启时，`execute()` 在写完成片引用、`renderMs` 后把状态置为 `translating`（`stage` 为目标语言的译文字幕、进度 99），调用 `runScheduledTranslation()` 复用 `writeTranslation()`（同一 `translating` 集合互斥、同一注册表 provider、`applyTranslations()` 1:1 校验、`job.translation` 落盘），完成后才置 `done` / 100。它运行在 `execute()` 内部，因此与转录/渲染共用 `pump()` 的 `running` / `active` 计算槽、`job.settings.jobConcurrency` 与硬上限 2；取消由 `AbortController` 的 `signal.throwIfAborted()` 在 provider 返回后落地，退出清理也会 cancel `translating` 任务。翻译失败只写 `notice`（成片已完成，不打回 `error`）。`POST /api/jobs/translate-batch` 的 `translateMany()` 与合并字幕的 `translate` 选项仍逐个顺序执行，不进队列。`scripts/cleanup.mjs` 只把 `job.translation.url` 与 `job.output` / `job.srt` 一起计入保护集合，脱离关联的译文 SRT 在退出清理时删除并单独计数。译文 SRT 段数与原字幕一致，可经校对弹窗「导入 SRT」人工复核。
 
@@ -128,3 +128,40 @@ Windows CPU下载whisper.cpp1.7.6官方二进制，兼容Release/build/bin目录
 ### 计费与风险
 
 官方 Cloud Translation - Basic（v2）按**送入 API 的字符数**计费，每月前 50 万字符以 $10 月度赠金覆盖（Basic 与 Advanced 共用、不滚存），超出部分 $20 / 百万字符；需 Google Cloud 项目、启用结算并创建 API key。项目现有 7434 条去重字幕共约 31 万字符、单次翻译上限 10 万字符，正常使用通常落在月度免费额度内。免费端点无需凭据也不计费，但属非公开接口、无 SLA，实测当前出口已 429，且中国内地网络可达性不稳定；两种分支都会把字幕文本发送给第三方，需在 hint 明确提示。官方 v2 的 `q` 单次上限为 128 条，25 条/批的策略天然满足。
+
+## 百度翻译后端
+
+谷歌与 DeepL 端点在部分网络环境下需要 `npm run start:proxy` 才能访问，百度翻译开放平台的 `fanyi-api.baidu.com` 可在中国内地直连，因此先把通用文本翻译接成第四个可插拔后端；随后把该平台另外两个文本翻译接口也接成独立后端 `baidu-llm` 与 `baidu-domain`，三个端点的额度、单价与 QPS 互不相通（见「产品定价」`doc/31`–`doc/34`）。官方文档（2026-12-10 核对）：`https://fanyi-api.baidu.com/api/trans/vip/translate`，GET / POST 均可，POST 需 `Content-Type: application/x-www-form-urlencoded`；字段 `q` / `from` / `to` / `appid` / `salt` / `sign`，`sign = MD5(appid+q+salt+密钥)`，其中 q 为**未 URL encode 的 UTF-8 原文**（先签名、再由 `URLSearchParams` 编码一次）；`q` 用换行符 `\n` 分隔多段文本，`trans_result[]` 按行返回 `src` / `dst`；单次 q ≤ 6000 bytes，`from=auto` 自动检测源语言；标准版 QPS=1，认证后的高级版 10、尊享版 100；错误以响应体 `error_code` 返回，签名/余额/语种方向等为永久错误，限流/超时/系统错误可重试。
+
+### 数据契约
+
+| 项 | 约定 |
+| --- | --- |
+| 后端 id | 新增 `'baidu'`（label「百度翻译」、short「百度」）为第四项，后续再加 `'baidu-llm'`（百度大模型翻译）与 `'baidu-domain'`（百度领域翻译）；`TranslationBackend` 与 `translationBackendIds` 自动派生，zod 与 `src/schema.ts` 无需改 |
+| 语言码 | `translationLanguages` 每项新增 `baidu` 字段与 `baiduLanguage()`：`ja→jp`、`ko→kor`、`es→spa`、`fr→fra`、`uk→ukr`，葡语只有 `pt`；标准版仅开放 28 种常见语种，`tr` / `id` / `ukr` 等需企业尊享版，错误码 58001 给出对应指引 |
+| 凭据 | `ACV_BAIDU_TRANSLATE_APPID` 三个端点都必填；`ACV_BAIDU_TRANSLATE_SECRET` 只用于 sign 鉴权（通用 / 领域端点，以及大模型端点未配 API Key 时的回退），`ACV_BAIDU_TRANSLATE_API_KEY` 是大模型端点推荐的 Bearer 鉴权、可跳过 `appid+q+salt+密钥` 的 sign 步骤；`ACV_BAIDU_TRANSLATE_QPS` 可选（默认 1，分别 clamp 到 100 / 10 / 5），仍由 `process.loadEnvFile` 从 `.env.local` / `.env` 加载 |
+| `Translator` | 不变：`translate(texts[], target, onProgress) → Promise<string[]>`；清洗、1:1 段数与时间轴校验统一由 `applyTranslations()` 负责 |
+| 产物 | 沿用 `<stem>.<语言>.<后端>.srt`，即 `.zh.baidu.srt`；`job.translation.backend` / 合并字幕记录的 `translation.backend` 写 `'baidu'` |
+| 探测 | `GET /api/translate/backends` 返回 4 项，顺序与 `translationBackends` 一致；`probeBaidu()` 未配置凭据时不发请求，配置后发一次极小签名请求（5 秒超时），失败只影响自身状态 |
+| 前端 | 三个下拉由 `translationBackends` 渲染；新增 `privacy` 字段统一生成弹窗的隐私文案，避免新后端被写成「本机 LLM、文本不出网」 |
+
+### 实现方案
+
+新增 `server/translate-baidu.ts`，签名用 `node:crypto` 的 `createHash('md5')`（项目此前没有签名范式），`salt` 取 `randomUUID()` 去连字符。`q` 按 25 段 / 5000 UTF-8 bytes 分批（为 6000 bytes 上限留余量），沿用其它在线后端的 800 段 / 10 万字符单次上限与 `AbortSignal.timeout`；串行批次之间按 `ACV_BAIDU_TRANSLATE_QPS` 计算间隔（默认 1.1 秒）做节流，避免标准版 54003。响应要求 `trans_result` 与批次等长、每条 `src` 与原文逐条 trim 匹配、`dst` 清洗后非空，否则视为对齐失败并对半拆批递归重译；指数退避加抖动最多 6 次，拆批 / 节流 / 重试共享 180 秒总截止（单次请求取剩余时间，30 秒封顶），`onProgress(ratio)` 每批上报且单调递增。`error_code` 映射成中文可操作文案（54001 提示密钥、54003 提示 QPS、58001 提示常见语种范围），签名/余额/未授权等永久错误立即抛出而不是耗尽重试预算。`probeTranslators()` 改为 `Record<TranslationBackend, …>` 按 id 精确分派六项探测，新增后端时 TypeScript 会强制补齐，原来的 `else` 兜底给 `local-llm` 的隐含假设随之消失。
+
+三个文本翻译端点共享 `server/translate-baidu-core.ts` 的对齐、分批、QPS 节流、重试拆批与探测骨架，各自只负责端点、请求体与鉴权：`server/translate-baidu.ts`（sign）、`server/translate-baidu-llm.ts`（`ACV_BAIDU_TRANSLATE_API_KEY` 的 Bearer 鉴权优先，未配置时回退 sign；`model_type` 默认 `nmt` 以保留每月免费字符，`reference` 风格指令 ≤500 字符）、`server/translate-baidu-domain.ts`（sign 拼接多一段 `domain`，`ACV_BAIDU_TRANSLATE_DOMAIN` 默认 `news`、共 11 个领域）。大模型接口特有错误码（`58004` / `59002` / `59003` / `59004` / `59005`–`59007`）由额外 hints 表注入，`59004`（QPS 超限）计入可重试码；领域接口只列 auto / zh / en 三种语种，非 zh / en 目标直接拒绝以免静默降级成通用译文；`ACV_BAIDU_TRANSLATE_QPS` 对三个端点分别 clamp 到 100 / 10 / 5。
+
+调试（2026-12-10）发现冷启动时 6 项探测并行做 TLS/DNS 握手，百度三项首轮会跟着 5 秒超时一起误报不可用、第二轮即恢复：`probeWith()` 改为只对网络/超时类失败在 300ms 后短重试一次（第二次超时 3 秒），永久错误码仍立即返回。终端/IDE 注入的 `NODE_TLS_REJECT_UNAUTHORIZED=0`（仅进程级，User/Machine 均未设置）会关掉所有 HTTPS 证书校验。**实测：在 `buildApp()` 里运行时 `delete` 该变量会让 Node 的 TLS 状态不一致，反而使冷启动首轮探测 8.4 秒且百度三项全部超时；进程启动时就不带该变量则首轮 5.5 秒、三项全部可用**。因此 `server/paths.ts` 的 `cleanChildEnv()` 在 `scripts/start.ts` spawn 子进程时剔除它（返回 env 副本、不改父进程），`package.json` 的 `server` 脚本改为 `tsx scripts/start.ts --server-only` 以共用这个包装；`start:proxy` 的 `NODE_USE_ENV_PROXY=1` 因可能依赖 MITM 证书而保留豁免，`npm run doctor` 与直接启动 `server/index.ts` 时会给出提示。
+
+### 改动清单
+
+1. 新增 `server/translate-baidu.ts`；`src/translation-languages.ts` 增 `baidu` 语言码、`baiduLanguage()`、后端元数据与 `privacy` 文案。
+2. `server/translate.ts` 注册 `'baidu'` 并把 `probeTranslators()` 改为四项并行、按 id 分派。
+3. `scripts/cleanup.mjs` 两个正则与 `server/caption-merge.ts` 的 `CAPTION_MERGE_NAME` 白名单加入 `baidu`；`scripts/start-with-proxy.mjs` 把 `fanyi-api.baidu.com` 加入 `NO_PROXY` 保证代理启动时百度端点直连。
+4. `web/TranslateDialog.tsx` 的后端三元文案改为 `selected?.privacy`；`web/SettingsPanel.tsx` 增「百度翻译配置」说明。
+5. 测试：`tests/translate-backends.test.ts` 的四项列表与探测断言；新增 `tests/translate-baidu.test.ts` 覆盖签名、请求体、对齐拆批、错误码、QPS 节流、上限与探测；`tests/cleanup-translations.test.ts` 补 `.zh.baidu.srt` 用例。
+6. `docs/design.md` 本段与「队列和草稿」中 provider 数量的表述更新；`README.md` 变更日志补条目。
+
+### 额度与风险
+
+按送入 API 的源语言字符计费，额度与免费字符以管理控制台为准；`q` 用换行分段不算额外请求，但 25 段 / 5000 bytes 的分批与默认 1.1 秒节流会让 800 段字幕需要约 35 秒以上，故总截止设为 180 秒。标准版 `QPS=1`，高级版 / 尊享版可通过 `ACV_BAIDU_TRANSLATE_QPS` 提速；`58003`（同 IP 当日使用多个 APPID）与 `58001`（非常见语种）属账号/版本限制，代码只给出可读指引，不尝试绕过。APPID 与密钥只存服务端环境变量，不进前端 bundle；所有字幕文本都会发送给百度，已在 `hint` / `privacy` 明确提示。三份权益互不相通：通用文本翻译 100 万字符/月（高级版）、大模型文本翻译的 `nmt` 100 万字符/月或 `llm` 100 万一次性测试额度（同为 49 元/百万字符）、领域文本翻译 50 万字符/月（超出 69 元/百万字符）。官方没有公开的额度/余额查询 API（`doc/43` 第 4 问只指向管理控制台【总览】/【我的服务】），文档翻译报价回调里的 `lastFreeCharCount` 也不是余额接口。控制台查额度要 Cookie 登录态，因此本项目不代查：设置页「百度翻译配置」只给 `https://fanyi-api.baidu.com/manage/overview` 外链（`target="_blank" rel="noreferrer"`），由用户自行登录查看，服务端不接触登录凭据；如需程序化监控可自行按源语言字符数记账。
