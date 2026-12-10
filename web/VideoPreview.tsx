@@ -2,6 +2,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type CSSProperties,
@@ -27,6 +28,18 @@ const seekButtonStyle: CSSProperties = {
   display: 'inline-flex',
   alignItems: 'center',
 };
+const ReloadIcon = () => (
+  <svg width={13} height={13} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <g stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+      <path d="M20 11a8 8 0 1 0-2.4 5.7" />
+      <path d="M20 4v7h-7" />
+    </g>
+  </svg>
+);
+// 重载时给媒体地址加一次性参数，绕开浏览器与 Remotion 按 src 缓存的旧数据 / 失败请求。
+const bustMediaCache = (url: string, token: number) =>
+  `${url}${url.includes('?') ? '&' : '?'}acv_reload=${token}`;
+
 const SeekIcon = ({ back }: { back: boolean }) => (
   <svg width={22} height={22} viewBox="0 0 24 24" fill="none" aria-hidden="true">
     <g
@@ -62,6 +75,18 @@ export const VideoPreview = ({
   const hovered = useRef(false);
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [playerInstance, setPlayerInstance] = useState<PlayerRef | null>(null);
+  // 素材丢失或预览异常后，Player 内部的错误态与媒体标签无法通过 inputProps 更新恢复，
+  // 用递增的 token 重挂载整棵播放器子树（等价于切到另一个任务再切回来）。
+  const [reloadToken, setReloadToken] = useState(0);
+  const reloadProps = useMemo<VideoProps>(() => {
+    if (reloadToken === 0) return inputProps;
+    return {
+      ...inputProps,
+      audioSrc: bustMediaCache(inputProps.audioSrc, reloadToken),
+      bgImage: inputProps.bgImage ? bustMediaCache(inputProps.bgImage, reloadToken) : null,
+      titleImage: inputProps.titleImage ? bustMediaCache(inputProps.titleImage, reloadToken) : null,
+    };
+  }, [inputProps, reloadToken]);
   const attachPlayer = useCallback(
     (instance: PlayerRef | null) => {
       player.current = instance;
@@ -132,7 +157,7 @@ export const VideoPreview = ({
   const [translationError, setTranslationError] = useState('');
   const [translationLoading, setTranslationLoading] = useState(false);
   // 译文只以 SRT 文件形式保存，预览时读取一次，不进入 VideoProps 渲染契约。
-  // 只看资源是否可用，不看任务状态：待渲染 / 等待渲染的任务同样能预览。
+  // 只看资源是否可用，不看任务状态：待渲染 / 等待渲染的任务同样能预览；重载时重新读取。
   useEffect(() => {
     setTranslationOn(false);
     setTranslationLines([]);
@@ -161,7 +186,7 @@ export const VideoPreview = ({
       active = false;
       controller.abort();
     };
-  }, [translationUrl, inputProps.durationMs]);
+  }, [translationUrl, inputProps.durationMs, reloadToken]);
   // 跟随播放器帧号显示当前时间段的译文，间隙与视频结束后不显示。
   useEffect(() => {
     if (!playerInstance || !translationOn || !translationLines.length) {
@@ -248,6 +273,19 @@ export const VideoPreview = ({
           )}
         </div>
       )}
+      <button
+        type="button"
+        className="preview-reload"
+        aria-label="重载预览"
+        title="重新加载视频与素材：素材丢失、预览报错或重新配置素材后使用"
+        onClick={(event) => {
+          event.stopPropagation();
+          setReloadToken((token) => token + 1);
+        }}
+      >
+        <ReloadIcon />
+        重载预览
+      </button>
       {size.width > 0 && (
         <div
           className="translation-preview-frame"
@@ -255,10 +293,10 @@ export const VideoPreview = ({
         >
           <Player
             ref={attachPlayer}
-            key={inputProps.audioSrc}
+            key={`${inputProps.audioSrc}:${reloadToken}`}
             className="acv-player"
             component={Video}
-            inputProps={inputProps}
+            inputProps={reloadProps}
             durationInFrames={durationInFrames}
             fps={inputProps.fps}
             compositionWidth={inputProps.width}
@@ -267,7 +305,11 @@ export const VideoPreview = ({
             renderCustomControls={renderCustomControls}
             style={{ width: '100%', height: '100%' }}
             errorFallback={({ error }) => (
-              <div className="player-error">预览加载失败：{error.message}</div>
+              <div className="player-error">
+                预览加载失败：{error.message}
+                <br />
+                重新配置素材后，可点击右上角「重载预览」重新加载。
+              </div>
             )}
           />
           {translationOn && translationText && (

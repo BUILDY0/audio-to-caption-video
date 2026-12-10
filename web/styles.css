@@ -1500,6 +1500,32 @@ progress::-moz-progress-bar {
 .acv-player div:has(> .acv-seek-controls) > div:last-child {
   order: 4;
 }
+/* 预览重载按钮：浮在播放器之上，errorFallback 覆盖控件栏时依然可点。 */
+.preview-reload {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 9px;
+  border: 1px solid rgba(248, 250, 252, 0.35);
+  border-radius: 4px;
+  background: rgba(16, 24, 39, 0.78);
+  color: #f8fafc;
+  font-size: 11px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+.preview-reload:hover {
+  background: rgba(16, 24, 39, 0.94);
+  border-color: #f8fafc;
+}
+.preview-reload:focus-visible {
+  outline: 2px solid #a3e635;
+  outline-offset: 2px;
+}
 /* 译文字幕预览：仅 GUI 叠加显示，不参与 Remotion 渲染。 */
 .translation-preview-toggle {
   position: absolute;

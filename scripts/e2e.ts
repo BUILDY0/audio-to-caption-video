@@ -254,6 +254,9 @@ try {
         document.querySelector(`.caption-dialog [data-preview-stage] [aria-label="${label}"] svg`),
       ),
     ),
+    reload: Boolean(
+      document.querySelector('.caption-dialog [data-preview-stage] [aria-label="重载预览"]'),
+    ),
     seekAfterPlay: (() => {
       const stage = '.caption-dialog [data-preview-stage] ';
       const play = document.querySelector(stage + '[aria-label="Play video"]');
@@ -274,6 +277,7 @@ try {
   assert(layout.rowActions.includes('上增加一行') && layout.rowActions.includes('下增加一行'));
   assert(layout.copy, '支持复制当前时间');
   assert(layout.seek && layout.seekAfterPlay, '退/进 2 秒图标位于播放键右侧');
+  assert(layout.reload, '预览区提供重载按钮');
   await until(
     () =>
       page.evaluate(
@@ -288,6 +292,25 @@ try {
   await until(
     () => page.evaluate(() => Boolean(document.querySelector('.caption-preview-feedback'))),
     '复制当前时间反馈',
+  );
+  // 重载按钮必须真正重挂载播放器（等价于切换任务再切回），而不是只更新 inputProps。
+  await page.evaluate(() => {
+    document
+      .querySelector('.caption-dialog [data-preview-stage] .acv-player')!
+      .setAttribute('data-e2e-old', '1');
+    document
+      .querySelector<HTMLButtonElement>(
+        '.caption-dialog [data-preview-stage] [aria-label="重载预览"]',
+      )!
+      .click();
+  });
+  await until(
+    () =>
+      page.evaluate(() => {
+        const player = document.querySelector('.caption-dialog [data-preview-stage] .acv-player');
+        return Boolean(player && !player.hasAttribute('data-e2e-old'));
+      }),
+    '重载预览重新挂载播放器',
   );
   await page.evaluate(() => {
     document.querySelector<HTMLButtonElement>('.caption-dialog [aria-label="前进 2 秒"]')!.click();
