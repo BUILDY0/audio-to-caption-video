@@ -12,7 +12,11 @@ import { isTranslationBackend, translationBackends } from '../src/translation-la
 
 describe('translator registry', () => {
   it('registers every declared backend with a matching id', () => {
-    expect(translationBackends.map((backend) => backend.id)).toEqual(['deepl', 'local-llm']);
+    expect(translationBackends.map((backend) => backend.id)).toEqual([
+      'deepl',
+      'local-llm',
+      'google',
+    ]);
     expect(Object.keys(translators).sort()).toEqual(translationBackends.map((b) => b.id).sort());
     for (const backend of translationBackends)
       expect(getTranslator(backend.id).id).toBe(backend.id);
@@ -21,13 +25,17 @@ describe('translator registry', () => {
   it('validates backend ids and rejects unknown ones', () => {
     expect(isTranslationBackend('deepl')).toBe(true);
     expect(isTranslationBackend('local-llm')).toBe(true);
+    expect(isTranslationBackend('google')).toBe(true);
     expect(isTranslationBackend('deepl-pro')).toBe(false);
     expect(() => getTranslator('unknown' as never)).toThrow('未知的翻译后端');
   });
 
-  it('probes both backends independently', async () => {
+  it('probes all three backends independently', async () => {
+    // Keep the Google probe (and the local LLM probe) off the real network.
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 429 })));
     const statuses = await probeTranslators();
-    expect(statuses.map((status) => status.id)).toEqual(['deepl', 'local-llm']);
+    vi.unstubAllGlobals();
+    expect(statuses.map((status) => status.id)).toEqual(['deepl', 'local-llm', 'google']);
     for (const status of statuses) {
       expect(typeof status.available).toBe('boolean');
       expect(typeof status.reason).toBe('string');
@@ -135,6 +143,8 @@ describe('DeepL usage probe', () => {
     expect(statuses[0].available).toBe(true);
     expect(statuses[1].usage).toBeUndefined();
     expect(statuses[1].available).toBe(true);
+    expect(statuses[2].usage).toBeUndefined();
+    expect(statuses[2].available).toBe(false);
   });
 });
 

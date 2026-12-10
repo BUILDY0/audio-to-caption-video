@@ -9,6 +9,7 @@ const files = [
   'a.srt',
   'a.zh.deepl.srt',
   'a.zh.local-llm.srt',
+  'a.zh.google.srt',
   'a.en.deepl.srt',
   'a-merge-20261209-120000.mp4',
 ];
@@ -83,7 +84,7 @@ afterEach(async () => {
 describe('退出清理与译文字幕关联', () => {
   it('预览不删除，apply 只保留任务关联的译文并报告脱离关联文件', async () => {
     const preview = await exec(process.execPath, [script, '--outputs'], { cwd: sandbox });
-    expect(preview.stdout).toContain('2 个脱离关联的翻译字幕');
+    expect(preview.stdout).toContain('3 个脱离关联的翻译字幕');
     expect(await readdir(out)).toHaveLength(files.length);
     const applied = await exec(process.execPath, [script, '--outputs', '--apply'], {
       cwd: sandbox,
@@ -112,6 +113,26 @@ describe('退出清理与译文字幕关联', () => {
     expect(remaining).toContain(name);
     expect(remaining).toContain(translatedName);
     expect(remaining).not.toContain('a.zh.local-llm.srt');
+    expect(remaining).not.toContain('a.zh.google.srt');
+  });
+  it('合并字幕记录引用的谷歌译文按引用保留', async () => {
+    const name = 'a-captions-20261209-120000.srt',
+      translatedName = 'a-captions-20261209-120000.zh.google.srt';
+    await writeFile(
+      path.join(sandbox, '.data', 'caption-merges.json'),
+      JSON.stringify([
+        {
+          id: 'caption-merge',
+          name,
+          output: '/outputs/' + name,
+          translation: { language: 'zh', url: '/outputs/' + translatedName },
+        },
+      ]),
+    );
+    await writeFile(path.join(out, name), 'merged');
+    await writeFile(path.join(out, translatedName), 'translated');
+    await exec(process.execPath, [script, '--outputs', '--apply'], { cwd: sandbox });
+    expect(await readdir(out)).toContain(translatedName);
   });
 });
 describe('任务清理与依赖文件', () => {

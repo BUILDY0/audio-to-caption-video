@@ -18,6 +18,7 @@ import { modelManager } from './models/manager';
 import { gpuAdapter } from './asr/router';
 import { ensureDemo } from './demo';
 import { videoPropsSchema, formSchema } from '../src/schema';
+import { translationBackendIds, translationBackendShort } from '../src/translation-languages';
 import { getWhisperExecutablePath } from './asr/whisper-cpp';
 import { WHISPER_HOME } from './paths';
 import { WHISPER_VERSION } from './asr/whisper-cpp';
@@ -39,7 +40,7 @@ const presetAssetSchema = z.object({
 const mergeIds = z.array(z.string().min(1).max(100)).min(2).max(10);
 const translateOption = z.object({
   targetLanguage: z.string().max(20),
-  backend: z.enum(['deepl', 'local-llm']).default('deepl'),
+  backend: z.enum(translationBackendIds).default('deepl'),
 });
 // 成片优先：勾选后先创建合并成片，再用同一套成片时长生成字幕。
 const captionOptions = z.object({ translate: translateOption.optional() });
@@ -55,7 +56,7 @@ const jobActionSchema = z.object({
 const translateBatchSchema = z.object({
   ids: z.array(z.string().min(1).max(100)).min(1).max(100),
   targetLanguage: z.string().max(20),
-  backend: z.enum(['deepl', 'local-llm']).default('deepl'),
+  backend: z.enum(translationBackendIds).default('deepl'),
 });
 const captionMergeSchema = z.object({
   ids: mergeIds,
@@ -295,7 +296,7 @@ export async function buildApp() {
     const { targetLanguage, backend } = translateOption.parse(req.body);
     return operationProgress.track(
       'caption-merge-translate',
-      `正在用${backend === 'deepl' ? ' DeepL ' : ' 本机 LLM '}翻译合并字幕`,
+      `正在用 ${translationBackendShort(backend)} 翻译合并字幕`,
       1,
       async (report) => {
         const merge = await captionMergeManager.translateRecord(
@@ -341,12 +342,12 @@ export async function buildApp() {
     const { targetLanguage, backend } = z
       .object({
         targetLanguage: z.string().max(20),
-        backend: z.enum(['deepl', 'local-llm']).default('deepl'),
+        backend: z.enum(translationBackendIds).default('deepl'),
       })
       .parse(req.body);
     return operationProgress.track(
       'translate',
-      `正在用${backend === 'deepl' ? ' DeepL ' : ' 本机 LLM '}生成译文字幕`,
+      `正在用 ${translationBackendShort(backend)} 生成译文字幕`,
       1,
       async (report) => {
         const result = await batchQueue.translate(

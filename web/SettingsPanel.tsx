@@ -572,6 +572,16 @@ export function SettingsPanel({
                   刷新后端检测
                 </button>
               </details>
+              <details className="advanced">
+                <summary>谷歌翻译配置</summary>
+                <p className="help break-word">
+                  未配置时走非公开免费端点 translate.googleapis.com/translate_a/single，无需
+                  key，但可能被限流（常见 429）。在 .env.local 写入
+                  ACV_GOOGLE_TRANSLATE_API_KEY 并重启服务后改走官方 Cloud Translation v2，需要
+                  Google Cloud 项目并启用结算；按送入字符计费，每月前 50 万字符以 $10
+                  赠金覆盖，超出约 $20 / 百万字符，源语言自动检测不额外收费。
+                </p>
+              </details>
             </section>
           </>
         )}

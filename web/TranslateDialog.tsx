@@ -182,7 +182,9 @@ export function TranslateDialog({
           <p className="help">
             {backend === 'deepl'
               ? '使用 DeepL 在线翻译，字幕文本会发送给第三方；'
-              : '使用本机 LLM，字幕文本不出网；'}
+              : backend === 'google'
+                ? '使用谷歌翻译，字幕文本会发送给 Google；未配置 API key 时用非公开免费端点，可能限流；'
+                : '使用本机 LLM，字幕文本不出网；'}
             {note}
             弹窗选择保存在本机浏览器；「设置 → 翻译」配置的是渲染后翻译与弹窗的默认值。
           </p>

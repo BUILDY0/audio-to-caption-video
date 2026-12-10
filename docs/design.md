@@ -42,7 +42,7 @@ pending → normalizing → transcribing → awaiting-review → render-pending 
 
 任务行「删除」在 GUI 二次确认后调用 `/api/jobs/:id/delete`；`BatchQueue.remove()` 先 abort 进行中的计算，再从 `jobs` 移除并 `emitChange()` 落盘，`running` / `active` / `controllers` 交由 `pump()` 的 `finally` 清理。孤立 `execute` 只会 `update` 游离对象，不会再写回队列；产生的成片/SRT/上传音频由 `scripts/cleanup.mjs` 按剩余任务引用回收，不即时删盘。
 
-任务行「翻译」调用 `/api/jobs/:id/translate`（body 带 `targetLanguage` 与 `backend`）；`server/translate.ts` 用 `Translator` 接口注册两个独立 provider：`server/translate-deepl.ts`（免费计划端点 `api-free.deepl.com`）与 `server/translate-local-llm.ts`（OpenAI 兼容本机端点，分批带前文与术语表、严格校验 1:1 JSON 数组（模型漏条目时自动二分拆批重译，仍不一致才报错取消另存）；对 Qwen3 默认在 user 消息加 `/no_think` 关闭思考模式（OpenAI 兼容端点会忽略 `think` 参数），可用 `ACV_LOCAL_LLM_NO_THINK=0` 关闭）。`GET /api/translate/backends` 独立探测两者可用性，GUI「设置 → 翻译」配置目标语言与后端（进入 `FormSettings`，后端选择另存 `localStorage` 作为弹窗默认值）；任务行「翻译」打开 `web/TranslateDialog.tsx` 居中小弹窗（复用 `.modal-overlay` / `.dialog-footer`，支持 Escape 关闭、焦点循环、body 滚动锁定），弹窗内可一并选目标语言与后端、查看各后端探测状态，提交后才调用翻译接口。`BatchQueue.translate()` 从注册表取 provider（可经 `queueServices.getTranslator` 注入），读取 `job.props.lines`，`applyTranslations()` 保持段数与时间轴 1:1、只替换 `text`，再用 `toSrt()` 另存 `out/<stem>.<语言>.<后端>.srt`，引用（含 `backend`）写入 `job.translation` 并随 `emitChange()` 落盘；一个任务只有一份关联译文，不区分本地与联网后端，新生成的覆盖旧关联（`load()` 会把旧版 `translations[]` 按 `createdAt` 迁移成最新一条），任务行下载入口显示 `SRT(<语言简写>)`。凭据由服务启动时 `process.loadEnvFile` 从 `.env.local` / `.env` 加载。手动翻译不修改 `props.lines`、不进入 `pump()` 队列、不触发渲染；同一任务用 `translating` 内存集合防重复点击。
+任务行「翻译」调用 `/api/jobs/:id/translate`（body 带 `targetLanguage` 与 `backend`）；`server/translate.ts` 用 `Translator` 接口注册三个独立 provider：`server/translate-deepl.ts`（免费计划端点 `api-free.deepl.com`）、`server/translate-google.ts`（官方 v2 / 非公开免费端点双分支，见「谷歌翻译后端」）与 `server/translate-local-llm.ts`（OpenAI 兼容本机端点，分批带前文与术语表、严格校验 1:1 JSON 数组（模型漏条目时自动二分拆批重译，仍不一致才报错取消另存）；对 Qwen3 默认在 user 消息加 `/no_think` 关闭思考模式（OpenAI 兼容端点会忽略 `think` 参数），可用 `ACV_LOCAL_LLM_NO_THINK=0` 关闭）。`GET /api/translate/backends` 独立探测三者可用性，GUI「设置 → 翻译」配置目标语言与后端（进入 `FormSettings`，后端选择另存 `localStorage` 作为弹窗默认值）；任务行「翻译」打开 `web/TranslateDialog.tsx` 居中小弹窗（复用 `.modal-overlay` / `.dialog-footer`，支持 Escape 关闭、焦点循环、body 滚动锁定），弹窗内可一并选目标语言与后端、查看各后端探测状态，提交后才调用翻译接口。`BatchQueue.translate()` 从注册表取 provider（可经 `queueServices.getTranslator` 注入），读取 `job.props.lines`，`applyTranslations()` 保持段数与时间轴 1:1、只替换 `text`，再用 `toSrt()` 另存 `out/<stem>.<语言>.<后端>.srt`，引用（含 `backend`）写入 `job.translation` 并随 `emitChange()` 落盘；一个任务只有一份关联译文，不区分本地与联网后端，新生成的覆盖旧关联（`load()` 会把旧版 `translations[]` 按 `createdAt` 迁移成最新一条），任务行下载入口显示 `SRT(<语言简写>)`。凭据由服务启动时 `process.loadEnvFile` 从 `.env.local` / `.env` 加载。手动翻译不修改 `props.lines`、不进入 `pump()` 队列、不触发渲染；同一任务用 `translating` 内存集合防重复点击。
 
 与手动入口并列的**调度翻译**：`settings.translateAfterRender` 开启时，`execute()` 在写完成片引用、`renderMs` 后把状态置为 `translating`（`stage` 为目标语言的译文字幕、进度 99），调用 `runScheduledTranslation()` 复用 `writeTranslation()`（同一 `translating` 集合互斥、同一注册表 provider、`applyTranslations()` 1:1 校验、`job.translation` 落盘），完成后才置 `done` / 100。它运行在 `execute()` 内部，因此与转录/渲染共用 `pump()` 的 `running` / `active` 计算槽、`job.settings.jobConcurrency` 与硬上限 2；取消由 `AbortController` 的 `signal.throwIfAborted()` 在 provider 返回后落地，退出清理也会 cancel `translating` 任务。翻译失败只写 `notice`（成片已完成，不打回 `error`）。`POST /api/jobs/translate-batch` 的 `translateMany()` 与合并字幕的 `translate` 选项仍逐个顺序执行，不进队列。`scripts/cleanup.mjs` 只把 `job.translation.url` 与 `job.output` / `job.srt` 一起计入保护集合，脱离关联的译文 SRT 在退出清理时删除并单独计数。译文 SRT 段数与原字幕一致，可经校对弹窗「导入 SRT」人工复核。
 
@@ -91,3 +91,40 @@ pending → normalizing → transcribing → awaiting-review → render-pending 
 预设仍在浏览器localStorage，但保存时由 `server/presets.ts` 把图片复制到 `.data/presets/<UUID>/` 并经 `/presets/` 静态路由提供；任务/工作台的图片校验同时接受本机上传和预设副本。每次保存用新文件夹，按浏览器回传的 `replace`（被覆盖预设的旧地址）清理副本，并保留 `keep`（其他预设地址）；未知浏览器的预设副本不受影响。`scripts/cleanup.mjs` 先精简 jobs.json（素材或 WAV 丢失、已完成但成片丢失、失败/取消、超过一天的待校对、超出最新 100 条），再按剩余任务引用清理上传与成片，保留 demo.wav 且不触碰 `.data/presets/`。
 
 Windows CPU下载whisper.cpp1.7.6官方二进制，兼容Release/build/bin目录；显式tokensPerItem:0关闭包默认逐词拆分。CPU不需要Python/CUDA/系统ffmpeg，GPU可选。Linux源码安装需git/make/cmake/C++，GPU/长音频性能需目标环境另验。
+
+## 谷歌翻译后端
+
+`.cache/translate-captions.mjs`（被 `.gitignore` 忽略的一次性脚本）用非公开端点 `translate.googleapis.com/translate_a/single?client=dict-chrome-ex` 把 `out/` 里的英文 SRT 原地覆盖成中文，并把「原文→译文」缓存在 `.cache/caption-translations.json`。目标是把这条链路正式接入服务端的 `Translator` 注册表，成为第三个可选后端，同时保留主线「只另存译文 SRT、不动原字幕与成片」的行为。实测（2026-12-10）：`dict-chrome-ex` 与 `gtx` 两种 client 都返回 429 且响应是 HTML；官方 `translation.googleapis.com/language/translate/v2` 可达但无 key 时 403，因此不能只照搬免费端点。
+
+### 数据契约
+
+| 项 | 约定 |
+| --- | --- |
+| 后端 id | 新增 `'google'`（label「谷歌翻译」、short「谷歌」），`translationBackends` 第三项；`TranslationBackend` 与 `translationBackendIds` 由该数组自动派生 |
+| 语言码 | `translationLanguages` 每项新增 `google` 字段（zh→`zh-CN`、pt→`pt-BR`，其余与短码一致），新增 `googleLanguage()`；源语言一律自动检测（免费端点 `sl=auto`，官方 v2 省略 `source`），语言检测不额外计费 |
+| 接口形态 | **已确认兼容两种**：配置 `ACV_GOOGLE_TRANSLATE_API_KEY` 时走官方 v2；未配置走免费端点并在 hint / 探测 reason 里标明「非官方端点、可能限流」 |
+| `Translator` | 不变：`translate(texts[], target, onProgress) → Promise<string[]>`，返回等长、顺序一致的译文；清洗与时间轴校验统一由 `applyTranslations()` 负责 |
+| 请求校验 | `translateOption.backend` 与 `translateBatchSchema.backend` 由硬编码 `z.enum(['deepl','local-llm'])` 改为 `z.enum(translationBackendIds)`；`src/schema.ts` 已经使用共享元组，无需改 |
+| 产物 | 沿用 `<stem>.<语言>.<后端>.srt`，即 `.zh.google.srt`；`job.translation.backend` / 合并字幕记录的 `translation.backend` 写 `'google'`，文件名含后端避免覆盖其它后端的译文 |
+| 探测 | `GET /api/translate/backends` 返回 3 项，顺序与 `translationBackends` 一致；谷歌探测独立执行且失败只影响自身状态，不得拖慢或禁用另两个后端 |
+| 前端选择 | 两个下拉（设置页「翻译 → 后端」、弹窗「翻译后端」）都由 `translationBackends` 渲染，`localStorage` 的 `acv-translate-backend` 用 `isTranslationBackend()` 校验，均无需新增代码即可选到 `'google'` |
+
+### 实现方案
+
+新增 `server/translate-google.ts`，把 `.cache` 脚本已验证的策略移植为 `Translator`：≤25 段且 ≤1600 字符一批、用 `\n` 拼接成单个 `q`、`AbortSignal.timeout` 超时、按已有后端惯例限制单次 800 段 / 10 万字符；免费端点从 `data[0]` 取每段 `[0]` 译文与 `[1]` 原文，要求「段数一致 + 原文逐条 trim 匹配 + 译文非空」才算对齐，单条时降级为拼接译文，其余情况对半拆批递归重译；网络/限流错误用指数退避加抖动重试（最多 6 次），仍失败则抛出可读错误由现有「取消另存」链路兜住。官方 v2 分支用 `POST .../language/translate/v2?key=...`，`URLSearchParams` 重复追加 `q` 与 `target`，解析 `data.translations[].translatedText` 并做同样的等长校验。两种分支共享分批、清洗、`onProgress(ratio)`（每批上报，保证进度单调递增）与错误文案工厂；串行执行批次，不引入 `.cache` 脚本里的 3 路并发，以免进度回退。
+
+`probeGoogle()`：有 key 时对官方 v2 发一次极小请求；无 key 时对免费端点发一次极小请求，5 秒超时，429/HTML/网络异常统一转成 `available: false` 与可读 reason（提示可配置 key 改用官方 API）。`probeTranslators()` 改为 `Promise.all` 三个探测并按下拉顺序组装状态；DeepL 的 `usage` 仍只挂在 `deepl` 项。
+
+### 改动清单（apply 阶段）
+
+1. 新增 `server/translate-google.ts`；`src/translation-languages.ts` 增语言 `google` 码、`googleLanguage()`、后端元数据与 hint。
+2. `server/translate.ts` 注册 `'google'` 并扩展 `probeTranslators()`。
+3. `server/index.ts` 三处 `z.enum(['deepl','local-llm'])`（42/58/344 行）改为共享元组；298/349 行的 `backend === 'deepl' ? ' DeepL ' : ' 本机 LLM '` 三元改为按后端 short 名映射的文案，避免谷歌被写成「本机 LLM」。
+4. `scripts/cleanup.mjs` 两个正则与 `server/caption-merge.ts` 的文件名白名单正则加入 `google`，否则新译文会被当作无引用文件清理或不被合并字幕识别。
+5. `web/TranslateDialog.tsx` 的「使用本机 LLM，字幕文本不出网」三元改为按后端元数据生成；`web/SettingsPanel.tsx` 的 advanced 区补谷歌配置说明（key、免费端点风险、字符计费）。
+6. 测试：`tests/translate-backends.test.ts` 的硬编码后端列表断言；新增谷歌后端的对齐 / 拆批 / 退避 / 官方 v2 解析 / 探测失败用例；`tests/cleanup-translations.test.ts` 补 `.zh.google.srt` 文件名用例。
+7. `docs/design.md` 本段与「队列和草稿」中「注册两个独立 provider」的表述更新；`README.md` 变更日志补条目。
+
+### 计费与风险
+
+官方 Cloud Translation - Basic（v2）按**送入 API 的字符数**计费，每月前 50 万字符以 $10 月度赠金覆盖（Basic 与 Advanced 共用、不滚存），超出部分 $20 / 百万字符；需 Google Cloud 项目、启用结算并创建 API key。项目现有 7434 条去重字幕共约 31 万字符、单次翻译上限 10 万字符，正常使用通常落在月度免费额度内。免费端点无需凭据也不计费，但属非公开接口、无 SLA，实测当前出口已 429，且中国内地网络可达性不稳定；两种分支都会把字幕文本发送给第三方，需在 hint 明确提示。官方 v2 的 `q` 单次上限为 128 条，25 条/批的策略天然满足。
