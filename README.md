@@ -173,7 +173,7 @@ git push
 | `ACV_BAIDU_TRANSLATE_SECRET` | 空 | sign 密钥；`baidu` / `baidu-domain` 必需，`baidu-llm` 无 API Key 时回退用 |
 | `ACV_BAIDU_TRANSLATE_QPS` | `1` | 按端点封顶：`baidu` ≤100、`baidu-llm` ≤10、`baidu-domain` ≤5；非法值回落 1 |
 | `ACV_BAIDU_TRANSLATE_MODEL` | `nmt` | `baidu-llm`：`nmt` 为个人认证 100 万字符/月、`llm` 为 100 万字符一次性测试额度，其它值按 nmt |
-| `ACV_BAIDU_TRANSLATE_REFERENCE` | 空 | 翻译指令 ≤500 字符，仅 `MODEL=llm` 时有意义，超长直接报错 |
+| `ACV_BAIDU_TRANSLATE_REFERENCE` | 空 | 可填写对翻译结果的要求，如“使用学术风格来翻译”，翻译指令 ≤500 字符，仅 `MODEL=llm` 时有意义，超长直接报错 |
 | `ACV_BAIDU_TRANSLATE_DOMAIN` | `news` | `baidu-domain` 领域，可选 it / finance / machinery / senimed / novel / academic / aerospace / wiki / news / law / contract；非法值会列出可选值 |
 
 三个端点的额度、单价与 QPS 互不相通；额度、已用字符量与余额需登录 [百度翻译控制台总览](https://fanyi-api.baidu.com/manage/overview) 查看（Cookie 登录态，服务端不代查），「设置 → 翻译」后端状态列表下方与翻译弹窗也有入口。`baidu-domain` 只支持中文 / 英语目标语种。
