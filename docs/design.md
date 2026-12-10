@@ -88,7 +88,7 @@ pending → normalizing → transcribing → awaiting-review → render-pending 
 
 运行数据.data、输出out、用户模型缓存和助手/个人目录均不提交。ROOT从模块路径计算，无原机器绝对路径。依赖版本与公共npm源锁定，字体和OFL许可随仓库。
 
-预设仍在浏览器localStorage，但保存时由 `server/presets.ts` 把图片复制到 `.data/presets/<UUID>/` 并经 `/presets/` 静态路由提供；任务/工作台的图片校验同时接受本机上传和预设副本。每次保存用新文件夹，按浏览器回传的 `replace`（被覆盖预设的旧地址）清理副本，并保留 `keep`（其他预设地址）；未知浏览器的预设副本不受影响。`scripts/cleanup.mjs` 先精简 jobs.json（素材或 WAV 丢失、已完成但成片丢失、失败/取消、超过一天的待校对、超出最新 100 条），再按剩余任务引用清理上传与成片，保留 demo.wav 且不触碰 `.data/presets/`。
+预设仍在浏览器localStorage，但保存时由 `server/presets.ts` 把图片复制到 `.data/presets/<UUID>/` 并经 `/presets/` 静态路由提供；任务/工作台的图片校验同时接受本机上传和预设副本。每次保存用新文件夹，按浏览器回传的 `replace`（被覆盖预设的旧地址）清理副本，并保留 `keep`（其他预设地址）；未知浏览器的预设副本不受影响。`scripts/cleanup.mjs` 先精简 jobs.json（素材或 WAV 丢失、已完成但成片丢失、失败/取消、超过一天的待校对，不限制任务条数），再按剩余任务引用清理上传与成片，保留 demo.wav 且不触碰 `.data/presets/`。
 
 Windows CPU下载whisper.cpp1.7.6官方二进制，兼容Release/build/bin目录；显式tokensPerItem:0关闭包默认逐词拆分。CPU不需要Python/CUDA/系统ffmpeg，GPU可选。Linux源码安装需git/make/cmake/C++，GPU/长音频性能需目标环境另验。
 

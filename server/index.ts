@@ -25,10 +25,7 @@ import { WHISPER_VERSION } from './asr/whisper-cpp';
 import { runCleanupOnExit, runStartupCleanup } from './process';
 const idSchema = z.object({ id: z.string().min(1).max(100) });
 const batchSchema = z.object({
-  files: z
-    .array(z.object({ assetId: z.uuid(), title: z.string().max(200).optional() }))
-    .min(1)
-    .max(100),
+  files: z.array(z.object({ assetId: z.uuid(), title: z.string().max(200).optional() })).min(1),
   settings: formSchema,
 });
 const presetAssetSchema = z.object({
@@ -51,10 +48,10 @@ const mergeGroupsSchema = z.object({
 });
 const jobActionSchema = z.object({
   action: z.enum(['cancel', 'start', 'delete']),
-  ids: z.array(z.string().min(1).max(100)).max(100).optional(),
+  ids: z.array(z.string().min(1).max(100)).optional(),
 });
 const translateBatchSchema = z.object({
-  ids: z.array(z.string().min(1).max(100)).min(1).max(100),
+  ids: z.array(z.string().min(1).max(100)).min(1),
   targetLanguage: z.string().max(20),
   backend: z.enum(translationBackendIds).default('deepl'),
 });
@@ -100,7 +97,7 @@ export async function buildApp() {
     return reply.code(e.statusCode ?? 400).send({ error: e.message });
   });
   await app.register(multipart, {
-    limits: { fileSize: 2 * 1024 * 1024 * 1024, files: 100, fields: 5 },
+    limits: { fileSize: 2 * 1024 * 1024 * 1024, fields: 5 },
   });
   await app.register(fastifyStatic, {
     root: UPLOADS,

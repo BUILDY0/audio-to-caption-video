@@ -196,7 +196,7 @@ export class BatchQueue extends EventEmitter {
   submit(input: { files: { assetId: string; title?: string }[]; settings: unknown }) {
     const settings = formSchema.parse(input.settings);
     validateSettings(settings);
-    if (!input.files.length || input.files.length > 100) throw new Error('每批需包含 1~100 个音频');
+    if (!input.files.length) throw new Error('每批至少需包含 1 个音频');
     const prepared = input.files.map((file) => ({
       file,
       asset: this.services.getAsset(file.assetId, 'audio'),

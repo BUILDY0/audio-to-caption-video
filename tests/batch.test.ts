@@ -723,6 +723,18 @@ describe('批量任务调度', () => {
     expect(queue.batchAction('delete').changed).toBe(2);
     expect(queue.jobs).toHaveLength(0);
   });
+  it('单批任务数不再限制 100 条', () => {
+    // 挂住首个任务的归一化，避免 101 个任务在断言期间跑完整个流程。
+    const queue = createQueue({
+      normalizeAudio: () => new Promise<{ path: string; durationMs: number }>(() => {}),
+    });
+    const files = Array.from({ length: 101 }, (_, i) => ({ assetId: 'a' + i }));
+    expect(queue.submit({ files, settings: defaultForm })).toHaveLength(101);
+    expect(queue.jobs).toHaveLength(101);
+    expect(() => queue.submit({ files: [], settings: defaultForm })).toThrow(
+      '每批至少需包含 1 个音频',
+    );
+  });
   it('未知任务 id 记入失败列表而不是中断整批', () => {
     const queue = createQueue();
     const [job] = queue.submit({ files: [{ assetId: 'a' }], settings: defaultForm });

@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -183,5 +184,34 @@ describe('任务清理与依赖文件', () => {
     await writeFile(path.join(out, 'orphan.mp4'), 'video');
     await exec(process.execPath, [script, '--jobs', '--apply'], { cwd: sandbox });
     expect(await remainingIds()).toEqual([]);
+  });
+
+  it('任务条数不设上限，超过 100 条也不会因数量被删', async () => {
+    const list = Array.from({ length: 105 }, (_, i) => fixtureJob('job-' + i, 'ready'));
+    await writeJobs(list);
+    await Promise.all(
+      list.flatMap((job) => [
+        writeFile(path.join(uploads(), job.name), 'audio'),
+        writeFile(path.join(uploads(), job.id + '.wav'), 'wav'),
+      ]),
+    );
+    const preview = await exec(process.execPath, [script, '--jobs'], { cwd: sandbox });
+    expect(preview.stdout).toContain('保留 105 条');
+    expect(preview.stdout).not.toContain('超出最新');
+    await exec(process.execPath, [script, '--jobs', '--apply'], { cwd: sandbox });
+    expect(await remainingIds()).toEqual(list.map((job) => job.id));
+  });
+});
+
+describe('任务数量上限', () => {
+  it('提交、上传与批量操作的任务数不再受 100 条限制', () => {
+    const server = readFileSync(path.join(ROOT, 'server/index.ts'), 'utf8');
+    expect(server).not.toContain('files: 100');
+    expect(server).not.toContain('ids: z.array(z.string().min(1).max(100)).max(100).optional()');
+    expect(server).not.toContain('ids: z.array(z.string().min(1).max(100)).min(1).max(100)');
+    expect(server).toContain('ids: z.array(z.string().min(1).max(100)).optional()');
+    expect(server).toContain('ids: z.array(z.string().min(1).max(100)).min(1),');
+    expect(server).toContain('files: z.array(z.object({ assetId: z.uuid()');
+    expect(server).toContain('limits: { fileSize: 2 * 1024 * 1024 * 1024, fields: 5 }');
   });
 });

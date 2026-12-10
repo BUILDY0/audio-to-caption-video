@@ -9,7 +9,6 @@ const captionMergesFile = path.join(DATA, 'caption-merges.json');
 const uploads = path.join(DATA, 'uploads');
 const out = path.join(root, 'out');
 const DAY_MS = 24 * 3600 * 1000;
-const MAX_JOBS = 100;
 // 译文 SRT 形如 <stem>.<语言简写>.<后端>.srt；只有 job.translation.url 仍被引用时会保留。
 const TRANSLATED_SRT = /\.[a-z]{2}\.(?:deepl|local-llm|google)\.srt$/;
 // Keep in sync with CAPTION_MERGE_NAME in server/caption-merge.ts.
@@ -23,7 +22,7 @@ const usage = () =>
       '用法: node scripts/cleanup.mjs [--jobs] [--uploads] [--outputs] [--apply] [--all]',
       '  默认按顺序预览任务数据、上传素材和产物；--apply 才真正删除。',
       '  先清理 jobs.json：删除素材或音频 WAV 丢失的任务（任何状态）、已完成但成片丢失的任务，',
-      '  再删除失败/取消的任务、创建时间超过一天的待校对任务，最后只保留最新 100 条。',
+      '  再删除失败/取消的任务、创建时间超过一天的待校对任务；任务条数不设上限。',
       '  随后清理上传素材和成片，默认保留剩余任务、合并成片与合并字幕记录引用的文件（含每个任务最新关联的译文字幕）；--all 连这些一起删除。',
       '  .data/presets/（预设图片副本）永不清理；执行前请停止 npm run dev / npm run server。',
     ].join('\n'),
@@ -101,7 +100,7 @@ function missingReason(job) {
   }
   return '';
 }
-/** 先删依赖文件丢失的任务、失败/取消及一天前的待校对任务，再按创建时间只留最新 MAX_JOBS 条。 */
+/** 只删依赖文件丢失的任务、失败/取消及一天前的待校对任务；任务条数不设上限。 */
 function planJobs(list, now = Date.now()) {
   const cutoff = now - DAY_MS;
   const removed = new Map();
@@ -114,16 +113,7 @@ function planJobs(list, now = Date.now()) {
       removed.set(job, '一天前的待校对');
     else remaining.push(job);
   }
-  const newest = new Set(
-    remaining
-      .map((job, index) => ({ job, index }))
-      .sort((a, b) => createdTime(b.job) - createdTime(a.job) || a.index - b.index)
-      .slice(0, MAX_JOBS)
-      .map(({ job }) => job),
-  );
-  for (const job of remaining)
-    if (!newest.has(job)) removed.set(job, '超出最新 ' + MAX_JOBS + ' 条');
-  return { kept: list.filter((job) => !removed.has(job)), removed };
+  return { kept: remaining, removed };
 }
 async function filesIn(dir) {
   let entries;
