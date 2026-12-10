@@ -1,4 +1,3 @@
-import { describe, expect, it } from 'vitest';
 import { applyTranslations, cleanTranslatedText } from '../server/translate';
 import {
   deeplLanguage,

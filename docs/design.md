@@ -111,7 +111,7 @@ Windows CPU下载whisper.cpp1.7.6官方二进制，兼容Release/build/bin目录
 
 ### 实现方案
 
-新增 `server/translate-google.ts`，把 `.cache` 脚本已验证的策略移植为 `Translator`：≤25 段且 ≤1600 字符一批、用 `\n` 拼接成单个 `q`、`AbortSignal.timeout` 超时、按已有后端惯例限制单次 800 段 / 10 万字符；免费端点从 `data[0]` 取每段 `[0]` 译文与 `[1]` 原文，要求「段数一致 + 原文逐条 trim 匹配 + 译文非空」才算对齐，单条时降级为拼接译文，其余情况对半拆批递归重译；网络/限流错误用指数退避加抖动重试（最多 6 次），仍失败则抛出可读错误由现有「取消另存」链路兜住。官方 v2 分支用 `POST .../language/translate/v2?key=...`，`URLSearchParams` 重复追加 `q` 与 `target`，解析 `data.translations[].translatedText` 并做同样的等长校验。两种分支共享分批、清洗、`onProgress(ratio)`（每批上报，保证进度单调递增）与错误文案工厂；串行执行批次，不引入 `.cache` 脚本里的 3 路并发，以免进度回退。
+新增 `server/translate-google.ts`，把 `.cache` 脚本已验证的策略移植为 `Translator`：≤25 段且 ≤1600 字符一批、用 `\n` 拼接成单个 `q`、`AbortSignal.timeout` 超时、按已有后端惯例限制单次 800 段 / 10 万字符；免费端点从 `data[0]` 取每段 `[0]` 译文与 `[1]` 原文，要求「段数一致 + 原文逐条 trim 匹配 + 译文非空」才算对齐，单条时降级为拼接译文，其余情况对半拆批递归重译；网络/限流错误用指数退避加抖动重试（最多 6 次），拆批与重试共享 60 秒总截止时间（单次请求超时取剩余时间），超时或仍失败则抛出可读错误由现有「取消另存」链路兜住，避免端点不可达时前端请求长时间挂起。官方 v2 分支用 `POST .../language/translate/v2?key=...`，`URLSearchParams` 重复追加 `q` 与 `target`，解析 `data.translations[].translatedText` 并做同样的等长校验。两种分支共享分批、清洗、`onProgress(ratio)`（每批上报，保证进度单调递增）与错误文案工厂；串行执行批次，不引入 `.cache` 脚本里的 3 路并发，以免进度回退。
 
 `probeGoogle()`：有 key 时对官方 v2 发一次极小请求；无 key 时对免费端点发一次极小请求，5 秒超时，429/HTML/网络异常统一转成 `available: false` 与可读 reason（提示可配置 key 改用官方 API）。`probeTranslators()` 改为 `Promise.all` 三个探测并按下拉顺序组装状态；DeepL 的 `usage` 仍只挂在 `deepl` 项。
 

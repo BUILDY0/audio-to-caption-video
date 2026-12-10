@@ -10,6 +10,9 @@ const MAX_SEGMENTS = 800;
 const MAX_CHARS = 100000;
 const RETRIES = 6;
 const TIMEOUT = 30000;
+/** Wall-clock cap for one translate() call: retries and batch splitting must not hang the request. */
+const TOTAL_TIMEOUT = 60000;
+const DEADLINE = '谷歌翻译超时：请检查网络或配置 ACV_GOOGLE_TRANSLATE_API_KEY 改用官方 API';
 const MISALIGNED = '译文段数或原文对齐失败';
 
 /** Same single-line rule as cleanTranslatedText() in translate.ts, without a circular import. */
@@ -82,16 +85,20 @@ async function requestTranslations(
   chunk: string[],
   target: TranslationLanguage,
   apiKey: string,
+  deadline: number,
 ): Promise<string[] | null> {
+  const remaining = deadline - Date.now();
+  if (remaining <= 0) throw new Error(DEADLINE);
+  const signal = AbortSignal.timeout(Math.min(TIMEOUT, remaining));
   const official = Boolean(apiKey);
   const response = official
     ? await fetch(officialUrl(apiKey), {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: officialBody(chunk, target),
-        signal: AbortSignal.timeout(TIMEOUT),
+        signal,
       })
-    : await fetch(freeUrl(chunk, target), { signal: AbortSignal.timeout(TIMEOUT) });
+    : await fetch(freeUrl(chunk, target), { signal });
   if (!response.ok) throw new Error(googleError(response.status, official));
   const data: unknown = await response.json().catch(() => null);
   return official ? alignOfficial(data, chunk) : alignFree(data, chunk);
@@ -102,24 +109,28 @@ async function translateChunk(
   chunk: string[],
   target: TranslationLanguage,
   apiKey: string,
+  deadline: number,
   attempt = 0,
 ): Promise<string[]> {
+  if (Date.now() >= deadline) throw new Error(DEADLINE);
   let failure = MISALIGNED;
   try {
-    const list = await requestTranslations(chunk, target, apiKey);
+    const list = await requestTranslations(chunk, target, apiKey, deadline);
     if (list) return list;
   } catch (e) {
     failure = e instanceof Error ? e.message : String(e);
   }
   if (chunk.length > 1 && (failure === MISALIGNED || attempt >= 1)) {
     const half = Math.ceil(chunk.length / 2);
-    const first = await translateChunk(chunk.slice(0, half), target, apiKey);
-    const second = await translateChunk(chunk.slice(half), target, apiKey);
+    const first = await translateChunk(chunk.slice(0, half), target, apiKey, deadline);
+    const second = await translateChunk(chunk.slice(half), target, apiKey, deadline);
     return [...first, ...second];
   }
   if (attempt < RETRIES) {
-    await sleep(500 * 2 ** attempt + Math.random() * 400);
-    return translateChunk(chunk, target, apiKey, attempt + 1);
+    const wait = 500 * 2 ** attempt + Math.random() * 400;
+    if (Date.now() + wait >= deadline) throw new Error(DEADLINE);
+    await sleep(wait);
+    return translateChunk(chunk, target, apiKey, deadline, attempt + 1);
   }
   throw new Error(`谷歌翻译失败（${chunk.length} 段）：${failure}`);
 }
@@ -153,9 +164,10 @@ export async function translateWithGoogle(
   if (texts.reduce((sum, text) => sum + text.length, 0) > MAX_CHARS)
     throw new Error(`单次翻译文本过长（上限 ${MAX_CHARS} 字符）`);
   const results: string[] = [];
+  const deadline = Date.now() + TOTAL_TIMEOUT;
   let done = 0;
   for (const batch of makeBatches(texts)) {
-    results.push(...(await translateChunk(batch, target, apiKey)));
+    results.push(...(await translateChunk(batch, target, apiKey, deadline)));
     done += batch.length;
     onProgress?.(Math.min(1, done / texts.length));
   }

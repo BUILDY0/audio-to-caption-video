@@ -1,4 +1,3 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
 import { getTranslator, probeTranslators, translators } from '../server/translate';
 import { DEEPL_USAGE_ENDPOINT, probeDeepLUsage } from '../server/translate-deepl';
 import {

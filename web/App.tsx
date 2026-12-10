@@ -213,7 +213,11 @@ export function App() {
   };
   const refreshTranslateBackends = async () => {
     try {
-      const result = await api<{ backends: TranslationBackendStatus[] }>('/api/translate/backends');
+      const result = await api<{ backends: TranslationBackendStatus[] }>(
+        '/api/translate/backends',
+        undefined,
+        15000,
+      );
       setTranslateBackends(result.backends);
     } catch (error) {
       inform(error instanceof Error ? error.message : String(error), true);

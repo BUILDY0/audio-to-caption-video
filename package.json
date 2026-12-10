@@ -9,6 +9,7 @@
   },
   "scripts": {
     "start": "tsx scripts/start.ts",
+    "start:proxy": "node scripts/start-with-proxy.mjs",
     "dev": "tsx scripts/start.ts",
     "server": "tsx server/index.ts",
     "web": "vite --host 127.0.0.1",

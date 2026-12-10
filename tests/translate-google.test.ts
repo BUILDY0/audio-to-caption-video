@@ -1,4 +1,3 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   GOOGLE_FREE_ENDPOINT,
   GOOGLE_OFFICIAL_ENDPOINT,
@@ -23,6 +22,7 @@ const queryOf = (url: string) => decodeURIComponent(url.split('&q=')[1] ?? '');
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   delete process.env.ACV_GOOGLE_TRANSLATE_API_KEY;
 });
 
@@ -131,6 +131,16 @@ describe('google request limits and probe', () => {
     vi.stubGlobal('fetch', fetchMock);
     await expect(translateWithGoogle(Array(801).fill('A'), 'zh')).rejects.toThrow('800 段');
     await expect(translateWithGoogle(['x'.repeat(100001)], 'zh')).rejects.toThrow('100000');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('fails within one overall deadline instead of retrying every split batch', async () => {
+    const now = Date.now();
+    let calls = 0;
+    vi.spyOn(Date, 'now').mockImplementation(() => (calls++ === 0 ? now : now + 60001));
+    const fetchMock = vi.fn(async () => reply(freeSegments([['你好', 'Hello']])));
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(translateWithGoogle(['Hello'], 'zh')).rejects.toThrow('谷歌翻译超时');
     expect(fetchMock).not.toHaveBeenCalled();
   });
 

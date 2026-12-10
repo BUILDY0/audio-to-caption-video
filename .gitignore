@@ -72,6 +72,7 @@ __pycache__/
 !/scripts/studio-loopback.cjs
 !/scripts/check-repository.mjs
 !/scripts/cleanup.mjs
+!/scripts/start-with-proxy.mjs
 
 # CLI installer transient archive
 /whisper-bin-x64.zip

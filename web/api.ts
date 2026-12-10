@@ -1,12 +1,28 @@
-export async function api<T>(url: string, body?: unknown): Promise<T> {
-  const response = await fetch(url, {
-    method: body === undefined ? 'GET' : 'POST',
-    headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  const json = await response.json();
-  if (!response.ok) throw new Error(json.error ?? '请求失败');
-  return json as T;
+/** Client-side guard only: aborting a request does not stop a server-side operation. */
+const DEFAULT_TIMEOUT_MS = 300000;
+
+export async function api<T>(
+  url: string,
+  body?: unknown,
+  timeoutMs = DEFAULT_TIMEOUT_MS,
+): Promise<T> {
+  try {
+    const response = await fetch(url, {
+      method: body === undefined ? 'GET' : 'POST',
+      headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    const json = await response.json();
+    if (!response.ok) throw new Error(json.error ?? '请求失败');
+    return json as T;
+  } catch (error) {
+    if (error instanceof Error && error.name === 'TimeoutError') {
+      const limit = timeoutMs >= 1000 ? `${Math.round(timeoutMs / 1000)} 秒` : `${timeoutMs} 毫秒`;
+      throw new Error(`请求超时（${limit}）：服务端可能仍在处理，请稍后刷新查看结果`);
+    }
+    throw error;
+  }
 }
 export function uploadFiles(files: File[], onProgress: (p: number) => void) {
   return new Promise<{ assets: import('../server/assets').Asset[] }>((resolve, reject) => {
