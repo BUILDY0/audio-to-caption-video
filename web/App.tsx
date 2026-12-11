@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEven
 import { VideoPreview } from './VideoPreview';
 import { SettingsPanel } from './SettingsPanel';
 import { CaptionEditor } from './CaptionEditor';
+import { syncTimeline, type CaptionForms, type CaptionTab } from './caption-tools';
+import { parseCaptionFile } from './caption-files';
 import { TranslateDialog } from './TranslateDialog';
 import { GroupMergeDialog } from './GroupMergeDialog';
 import { JobDetailDialog } from './JobDetailDialog';
@@ -139,9 +141,16 @@ export function App() {
     }
   });
   const [translateBackends, setTranslateBackends] = useState<TranslationBackendStatus[]>([]);
-  // captionForm 是弹窗编辑区的数据（打开时从已保存字幕复制）；captionDraft 只在「暂存并预览」后产生。
+  // 两份弹窗编辑区数据（打开时从已保存字幕复制）；草稿只在「暂存并预览」后产生。
   const [captionForm, setCaptionForm] = useState<Caption[] | null>(null),
     [captionDraft, setCaptionDraft] = useState<CaptionDraft | null>(null),
+    [translationForm, setTranslationForm] = useState<Caption[] | null>(null),
+    [translationSaved, setTranslationSaved] = useState<Caption[] | null>(null),
+    [translationDraft, setTranslationDraft] = useState<CaptionDraft | null>(null),
+    [translationLoadError, setTranslationLoadError] = useState(''),
+    // 译文落盘后给主窗口预览地址加版本号，触发重新读取（URL 本身不变）。
+    [translationVersion, setTranslationVersion] = useState(0),
+    [captionTab, setCaptionTab] = useState<CaptionTab>('original'),
     [presetName, setPresetName] = useState('');
   const [presets, setPresets] = useState<Record<string, FormSettings>>(() => {
     try {
@@ -153,6 +162,8 @@ export function App() {
   const audioInput = useRef<HTMLInputElement>(null),
     titleInput = useRef<HTMLInputElement>(null),
     backgroundInput = useRef<HTMLInputElement>(null);
+  // 译文 SRT 是异步读取的，用递增 token 丢弃切任务 / 关闭弹窗后的旧结果。
+  const captionSession = useRef(0);
   const lastValid = useRef<FormSettings>(defaultForm);
   const form = editor?.settings ?? batchSettings;
   const selected = jobs.find((job) => job.id === selectedId),
@@ -171,15 +182,36 @@ export function App() {
   const asrRestorePending = Boolean(editing && hasUnsavedAsrRestore(editing, form, dirty));
   const asrProblem = transcriptionProblem(form, models, backend);
   const activeDraft = captionDraft?.jobId === editor?.jobId ? captionDraft : null;
+  const activeTranslationDraft = translationDraft?.jobId === editor?.jobId ? translationDraft : null;
   const captionDialogOpen = Boolean(captionForm && editor && editing?.props);
-  // 编辑区相对草稿（或已保存字幕）是否有未暂存的修改。
-  const captionChanged = Boolean(
-    captionForm &&
-    JSON.stringify(captionForm) !==
-      JSON.stringify(activeDraft?.lines ?? editing?.props?.lines ?? []),
-  );
+  const translationAvailable = Boolean(editing?.translation?.url && translationSaved);
+  const captionForms: CaptionForms = {
+    original: captionForm ?? [],
+    translation: translationForm ?? [],
+  };
+  const captionSaved: CaptionForms = {
+    original: editing?.props?.lines ?? [],
+    translation: translationSaved ?? [],
+  };
+  const captionDrafts: Record<CaptionTab, Caption[] | null> = {
+    original: activeDraft?.lines ?? null,
+    translation: activeTranslationDraft?.lines ?? null,
+  };
+  const captionBaseline = (which: CaptionTab) => captionDrafts[which] ?? captionSaved[which];
+  const captionFormChanged = (which: CaptionTab) =>
+    JSON.stringify(captionForms[which]) !== JSON.stringify(captionBaseline(which));
+  // 基础校验（空文字、越界时间）；顺序/重叠与字数限制由弹窗内的开关决定。
   const captionError =
-    captionForm && editing?.props ? captionProblem(captionForm, editing.props.durationMs) : '';
+    captionForm && editing?.props
+      ? captionProblem(captionForms[captionTab], editing.props.durationMs, { noOverlap: false })
+      : '';
+  const captionBothError =
+    captionForm && editing?.props
+      ? captionProblem(captionForms.original, editing.props.durationMs, { noOverlap: false }) ||
+        (translationAvailable
+          ? captionProblem(captionForms.translation, editing.props.durationMs, { noOverlap: false })
+          : '')
+      : '';
   const lock = Boolean(busy);
   // 只认当前 busy 标签对应的操作，避免别处进行的同类操作串到弹窗。
   const operationKind = operationKindForBusy(busy);
@@ -196,14 +228,29 @@ export function App() {
     !editable ||
     !editing?.props ||
     asrChanged ||
-    Boolean(formError || captionError);
+    Boolean(formError || captionBothError);
   const inform = (text: string, error = false) => setNotice({ text, error });
+  /** 译文产物 URL 不变，用 createdAt + 本地保存次数绕过静态缓存与 React effect 依赖。 */
+  const translationReadUrl = (url: string, createdAt?: string) =>
+    `${url}?v=${encodeURIComponent((createdAt ?? '') + '.' + translationVersion)}`;
+  /** 服务端把编排翻译置为完成后，同步编辑区里的这一个开关，不碰其它未保存设置。 */
+  function syncSkippedTranslationSetting(id: string) {
+    setEditor((old) => {
+      if (!old || old.jobId !== id) return old;
+      const settings = { ...old.settings, translateAfterRender: false };
+      let baseline = old.baseline;
+      try {
+        const saved = JSON.parse(old.baseline) as { settings: FormSettings; lines: Caption[] };
+        baseline = draftSignature({ ...saved.settings, translateAfterRender: false }, saved.lines);
+      } catch {}
+      return { ...old, settings, baseline };
+    });
+  }
   const patch = (value: Partial<FormSettings>) => {
     if (editor)
       setEditor((old) => (old ? { ...old, settings: { ...old.settings, ...value } } : old));
     else setBatchSettings((old) => ({ ...old, ...value }));
   };
-  const patchCaption = (lines: Caption[]) => setCaptionForm(lines);
   const refreshModels = async () => {
     try {
       setModels((await api<{ models: Model[] }>('/api/models/list')).models);
@@ -268,13 +315,13 @@ export function App() {
     };
   }, []);
   useEffect(() => {
-    if (!dirty && !captionDraft) return;
+    if (!dirty && !captionDraft && !translationDraft) return;
     const warn = (event: BeforeUnloadEvent) => {
       event.preventDefault();
     };
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
-  }, [dirty, captionDraft]);
+  }, [dirty, captionDraft, translationDraft]);
   useEffect(() => {
     const valid = new Set(jobs.map((job) => job.id));
     // 任务被删除后四份独立选中列表都要剔除失效 id，避免「清空选择」计数虚高。
@@ -328,19 +375,59 @@ export function App() {
         : '当前任务有未保存修改。放弃草稿并切换吗？',
     );
   }
+  function resetCaptionSession() {
+    captionSession.current += 1;
+    setCaptionForm(null);
+    setCaptionDraft(null);
+    setTranslationForm(null);
+    setTranslationSaved(null);
+    setTranslationDraft(null);
+    setTranslationLoadError('');
+    setCaptionTab('original');
+  }
+  /** 打开校对弹窗时两边都从已保存产物读取；译文 SRT 异步加载后填入翻译表单。 */
+  function initCaptionSession(job: Job) {
+    if (!job.props) return;
+    const token = ++captionSession.current;
+    setCaptionDraft(null);
+    setTranslationDraft(null);
+    setCaptionTab('original');
+    setCaptionForm(job.props.lines.map((line) => ({ ...line })));
+    setTranslationForm(null);
+    setTranslationSaved(null);
+    setTranslationLoadError('');
+    const url = job.translation?.url;
+    if (!url) return;
+    void (async () => {
+      try {
+        const response = await fetch(translationReadUrl(url, job.translation?.createdAt));
+        if (!response.ok) throw new Error('译文字幕文件不可用');
+        const lines = parseCaptionFile(
+          await response.text(),
+          'translation.srt',
+          [],
+          job.props!.durationMs,
+        );
+        if (captionSession.current !== token) return;
+        setTranslationSaved(lines);
+        setTranslationForm(lines.map((line) => ({ ...line })));
+      } catch (error) {
+        if (captionSession.current !== token) return;
+        setTranslationLoadError(error instanceof Error ? error.message : '译文字幕加载失败');
+      }
+    })();
+  }
   function newBatch() {
     if (!canLeave()) return;
     setEditor(null);
     setSelectedId(undefined);
-    setCaptionForm(null);
-    setCaptionDraft(null);
+    resetCaptionSession();
     setNotice(null);
   }
   function openCaption() {
     if (!editor || !editing?.props || lock) return;
     // 每次打开都读取已保存字幕，而不是上次未保存的草稿。
-    setCaptionDraft(null);
-    setCaptionForm(editing.props.lines.map((line) => ({ ...line })));
+    initCaptionSession(editing);
   }
   function openJob(job: Job, caption = false) {
     if (job.id === editor?.jobId) {
@@ -348,8 +435,7 @@ export function App() {
       return;
     }
     if (!canLeave()) return;
-    setCaptionForm(null);
-    setCaptionDraft(null);
+    resetCaptionSession();
     setSelectedId(job.id);
     setNotice(null);
     if (!canEditJob(job)) {
@@ -360,7 +446,7 @@ export function App() {
       lines = job.props?.lines.map((line) => ({ ...line })) ?? [];
     setEditor({ jobId: job.id, settings, lines, baseline: draftSignature(settings, lines) });
     setTab('video');
-    if (caption && job.props) setCaptionForm(lines.map((line) => ({ ...line })));
+    if (caption) initCaptionSession(job);
   }
   async function upload(files: File[], target: 'audio' | 'title' | 'background' = 'audio') {
     if (!files.length || lock) return;
@@ -426,6 +512,8 @@ export function App() {
     retranscribe = false,
     captionOverride?: Caption[],
     closeCaptionDialog = false,
+    /** 同一次调用链里服务端刚改过的设置（如跳过编排翻译），避免用旧快照回写。 */
+    settingsOverride?: FormSettings,
   ) {
     if (!editor || !editing || lock) return;
     if (
@@ -440,7 +528,7 @@ export function App() {
     setNotice(null);
     try {
       const updated = await api<Job>('/api/jobs/' + editor.jobId + '/edit', {
-        settings: formSchema.parse(editor.settings),
+        settings: formSchema.parse(settingsOverride ?? editor.settings),
         lines: editing.props ? (captionOverride ?? editor.lines) : undefined,
         render,
         retranscribe,
@@ -450,7 +538,7 @@ export function App() {
       const lines = updated.props?.lines.map((line) => ({ ...line })) ?? [];
       if (retranscribe || !updated.props) {
         setEditor(null);
-        setCaptionForm(null);
+        resetCaptionSession();
       } else {
         setEditor({
           jobId: updated.id,
@@ -462,7 +550,7 @@ export function App() {
           setCaptionForm(lines.map((line) => ({ ...line })));
       }
       setCaptionDraft(null);
-      if (closeCaptionDialog) setCaptionForm(null);
+      if (closeCaptionDialog) resetCaptionSession();
       inform(
         render
           ? retranscribe
@@ -491,6 +579,8 @@ export function App() {
       inform(
         `已用 ${label} 生成${translationLanguageLabel(result.language)}字幕并替换该任务原有译文，可在任务行下载；原字幕与成片不变。`,
       );
+      if (job.settings.translateAfterRender) syncSkippedTranslationSetting(job.id);
+      setTranslationVersion((old) => old + 1);
       setTranslateJobId(null);
     } catch (error) {
       inform(error instanceof Error ? error.message : String(error), true);
@@ -526,6 +616,11 @@ export function App() {
             : ''),
         result.errors.length > 0,
       );
+      for (const id of result.results.map((item) => item.id)) {
+        const job = jobs.find((item) => item.id === id);
+        if (job?.settings.translateAfterRender) syncSkippedTranslationSetting(id);
+      }
+      setTranslationVersion((old) => old + 1);
       setBatchTranslateOpen(false);
     } catch (error) {
       inform(error instanceof Error ? error.message : String(error), true);
@@ -558,8 +653,7 @@ export function App() {
         setJobs((old) => old.filter((job) => !removed.has(job.id)));
         if (editor && removed.has(editor.jobId)) {
           setEditor(null);
-          setCaptionForm(null);
-          setCaptionDraft(null);
+          resetCaptionSession();
         }
         if (selectedId && removed.has(selectedId)) setSelectedId(undefined);
         // 只剔除已删除任务，其它场景的选中项照旧保留。
@@ -662,8 +756,7 @@ export function App() {
     if (editor?.jobId === job.id) {
       if (!canLeave()) return;
       setEditor(null);
-      setCaptionForm(null);
-      setCaptionDraft(null);
+      resetCaptionSession();
     }
     setBusy('job');
     setNotice(null);
@@ -694,8 +787,7 @@ export function App() {
       if (selectedId === job.id || editor?.jobId === job.id) {
         setSelectedId(undefined);
         setEditor(null);
-        setCaptionForm(null);
-        setCaptionDraft(null);
+        resetCaptionSession();
       }
       inform('已删除任务「' + job.name + '」。');
     } catch (error) {
@@ -964,8 +1056,19 @@ export function App() {
       inform(String(error), true);
     }
   }
-  async function restoreOriginal() {
-    if (!captionForm || !editor || !editing?.sourceCaptions || lock) return;
+  async function restoreOriginal(which: CaptionTab) {
+    if (!captionForm || !editor || lock) return;
+    if (which === 'translation') {
+      if (!translationSaved) return;
+      if (
+        !window.confirm('还原译文会替换翻译编辑区当前的文字和时间轴，暂存并保存后才会写入译文文件。继续吗？')
+      )
+        return;
+      setTranslationForm(translationSaved.map((line) => ({ ...line })));
+      inform('任务已保存的译文已填入翻译编辑区；点击「暂存并预览」后再保存。');
+      return;
+    }
+    if (!editing?.sourceCaptions) return;
     if (
       !window.confirm(
         '还原原始分段会替换编辑区当前的文字和时间轴，暂存并保存后才会写入任务。继续吗？',
@@ -1028,17 +1131,98 @@ export function App() {
       setBusy(null);
     }
   }
-  function stageDraft() {
-    if (!captionForm || !editor || !editing?.props || lock || captionError) return;
-    setCaptionDraft({ jobId: editor.jobId, lines: captionForm.map((line) => ({ ...line })) });
+  /** 暂存只作用于当前 tab；锁定时间轴时原始 tab 的暂存还会同步并暂存翻译 tab。 */
+  function stageDraft(lockTimeline = false): boolean {
+    // 只校验当前 tab：另一 tab 的校验问题不该让这里的暂存静默失败。
+    if (!captionForm || !editor || !editing?.props || lock || captionError) return false;
+    const jobId = editor.jobId;
+    if (captionTab === 'translation') {
+      setTranslationDraft({ jobId, lines: captionForms.translation.map((line) => ({ ...line })) });
+      inform('翻译草稿已暂存，视频上勾选「翻译字幕预览」即可查看；点「保存字幕」才写入译文文件，不改任务状态。');
+      return true;
+    }
+    setCaptionDraft({ jobId, lines: captionForms.original.map((line) => ({ ...line })) });
+    if (
+      lockTimeline &&
+      translationAvailable &&
+      captionForms.original.length === captionForms.translation.length
+    ) {
+      const synced = syncTimeline(captionForms.original, captionForms.translation);
+      setTranslationForm(synced);
+      setTranslationDraft({ jobId, lines: synced.map((line) => ({ ...line })) });
+      inform('原始草稿已暂存；锁定时间轴已同步并暂存翻译字幕草稿，右侧可勾选「翻译字幕预览」。');
+      return true;
+    }
     inform('草稿已暂存，右侧预览已更新；点击「保存字幕」后才会写入任务。');
+    return true;
+  }
+  function discardCaptionForm(which: CaptionTab) {
+    const lines = captionBaseline(which).map((line) => ({ ...line }));
+    if (which === 'original') setCaptionForm(lines);
+    else setTranslationForm(lines);
+  }
+  function updateCaptionForms(next: CaptionForms) {
+    setCaptionForm(next.original);
+    if (translationAvailable) setTranslationForm(next.translation);
+  }
+  /** 译文落盘：只写回 job 已关联的 SRT，服务端不会改 Job.status。 */
+  async function saveTranslation(lines: Caption[]): Promise<FormSettings | null> {
+    if (!editor || !translationAvailable) return null;
+    setBusy('save');
+    try {
+      const updated = await api<Job>('/api/jobs/' + editor.jobId + '/translation', { lines });
+      setJobs((old) => old.map((job) => (job.id === updated.id ? updated : job)));
+      // 服务端把编排翻译视为完成；同步编辑区设置，避免后续 saveTask 用旧快照把它复活。
+      if (updated.settings.translateAfterRender === false)
+        syncSkippedTranslationSetting(updated.id);
+      setTranslationSaved(lines.map((line) => ({ ...line })));
+      setTranslationForm(lines.map((line) => ({ ...line })));
+      setTranslationDraft(null);
+      setTranslationVersion((old) => old + 1);
+      inform('译文字幕已保存，任务状态不变；工作台「翻译字幕预览」已同步最新译文。');
+      return formSchema.parse(updated.settings);
+    } catch (error) {
+      inform(error instanceof Error ? error.message : String(error), true);
+      return null;
+    } finally {
+      setBusy(null);
+    }
+  }
+  async function saveCurrentTab(which: CaptionTab) {
+    if (lock || !editor) return;
+    if (which === 'translation') {
+      if (activeTranslationDraft) await saveTranslation(activeTranslationDraft.lines);
+      return;
+    }
+    await saveTask(false, false, activeDraft?.lines);
+  }
+  /** 「保存并渲染」：两边字幕都落盘，译文先写回文件，再提交原始字幕与渲染。 */
+  async function renderBothTabs() {
+    if (lock || !editor || renderDisabled || captionBothError) return;
+    // 两边都以当前编辑区数据落盘，避免草稿存在时丢掉最后一批未暂存修改。
+    let settingsOverride: FormSettings | undefined;
+    if (translationAvailable) {
+      settingsOverride = (await saveTranslation(captionForms.translation)) ?? undefined;
+      if (!settingsOverride) return;
+    }
+    await saveTask(true, false, captionForms.original, true, settingsOverride);
   }
   function finishEditing() {
     if (lock) return;
-    if (activeDraft && !window.confirm('有草稿没有保存，仍要退出校对吗？未保存的草稿将被丢弃。'))
+    const unsaved = [
+      activeDraft || captionFormChanged('original') ? '原始' : '',
+      translationAvailable && (activeTranslationDraft || captionFormChanged('translation'))
+        ? '翻译'
+        : '',
+    ].filter(Boolean);
+    if (
+      unsaved.length &&
+      !window.confirm(
+        `${unsaved.join('、')}字幕还有未保存的草稿或修改，仍要退出校对吗？未保存内容将被丢弃。`,
+      )
+    )
       return;
-    setCaptionForm(null);
-    setCaptionDraft(null);
+    resetCaptionSession();
   }
   // Selection is an ordered list: the order of picks is the play order.
   const mergeJobs = mergeSelection
@@ -1467,7 +1651,14 @@ export function App() {
             </div>
             <VideoPreview
               inputProps={previewProps}
-              translationUrl={translationPreviewUrl(selected)}
+              translationUrl={
+                translationPreviewUrl(selected)
+                  ? translationReadUrl(
+                      translationPreviewUrl(selected)!,
+                      selected?.translation?.createdAt,
+                    )
+                  : undefined
+              }
             />
             <div className="preview-meta">
               <span className="format-badge">
@@ -2432,20 +2623,26 @@ export function App() {
         <CaptionEditor
           name={editing.name}
           durationMs={editing.props.durationMs}
-          lines={captionForm}
-          setLines={patchCaption}
+          tab={captionTab}
+          onTab={setCaptionTab}
+          forms={captionForms}
+          setForms={updateCaptionForms}
+          drafts={captionDrafts}
+          saved={captionSaved}
+          translationAvailable={translationAvailable}
+          translationLoadError={translationLoadError}
           previewProps={captionPreviewProps}
-          hasDraft={Boolean(activeDraft)}
-          formChanged={captionChanged}
+          translationPreviewLines={activeTranslationDraft?.lines ?? translationSaved}
           busy={lock}
           error={captionError}
           serverError={notice?.error ? notice.text : ''}
           renderDisabled={renderDisabled}
           onStage={stageDraft}
+          onDiscard={discardCaptionForm}
           onCancel={finishEditing}
-          onSave={() => void saveTask(false, false, activeDraft?.lines)}
-          onRender={() => void saveTask(true, false, activeDraft?.lines, true)}
-          onRestore={() => void restoreOriginal()}
+          onSave={(which) => void saveCurrentTab(which)}
+          onRender={() => void renderBothTabs()}
+          onRestore={(which) => void restoreOriginal(which)}
           hasOriginal={Boolean(editing.sourceCaptions)}
         />
       )}

@@ -344,6 +344,11 @@ export async function buildApp() {
       .parse(req.body);
     return batchQueue.edit((req.params as { id: string }).id, input);
   });
+  // 校对弹窗「翻译」tab 的落盘入口：只写回已关联的译文 SRT，不改任务状态。
+  app.post('/api/jobs/:id/translation', async (req) => {
+    const { lines } = z.object({ lines: z.unknown() }).parse(req.body);
+    return batchQueue.saveTranslation((req.params as { id: string }).id, lines);
+  });
   app.get('/api/translate/backends', async () => ({ backends: await probeTranslators() }));
   app.post('/api/jobs/:id/translate', async (req) => {
     const { targetLanguage, backend } = z

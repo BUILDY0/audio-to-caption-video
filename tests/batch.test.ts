@@ -814,3 +814,96 @@ describe('批量任务调度', () => {
     expect(result.errors).toEqual([{ id: 'missing', error: '任务不存在' }]);
   });
 });
+
+describe('译文落盘与编排翻译子任务', () => {
+  const translationQueue = (
+    files: { file: string; content: string }[] = [],
+    translate: (texts: string[]) => Promise<string[]> = async (texts) =>
+      texts.map(() => '译文'),
+  ) =>
+    createQueue({
+      getTranslator: () => ({ id: 'deepl', translate }),
+      writeFile: async (file, content) => {
+        files.push({ file: String(file), content: String(content) });
+      },
+    });
+  it('手动翻译先产出关联译文时跳过编排翻译并置为完成态，任务状态不变', async () => {
+    let finishRender!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      finishRender = resolve;
+    });
+    let calls = 0;
+    const queue = createQueue({
+      getTranslator: () => ({
+        id: 'deepl',
+        translate: async (texts: string[]) => {
+          calls++;
+          return texts.map(() => '译文');
+        },
+      }),
+      renderVideo: async () => {
+        await gate;
+      },
+    });
+    const [job] = queue.submit({
+      files: [{ assetId: 'a' }],
+      settings: { ...defaultForm, review: false, translateAfterRender: true },
+    });
+    await until(() => job.status === 'rendering');
+    expect(job.settings.translateAfterRender).toBe(true);
+    await queue.translate(job.id, 'zh', 'deepl');
+    expect(job.status).toBe('rendering');
+    expect(job.translation?.url).toContain('.zh.deepl.srt');
+    expect(job.settings.translateAfterRender).toBe(false);
+    finishRender();
+    await until(() => job.status === 'done');
+    expect(job.stage).toBe('已完成');
+    expect(calls).toBe(1);
+  });
+  it('人工保存译文只覆盖关联 SRT，不改状态与原字幕，并跳过编排翻译', async () => {
+    const files: { file: string; content: string }[] = [];
+    const queue = translationQueue(files);
+    const [job] = queue.submit({
+      files: [{ assetId: 'a' }],
+      settings: { ...defaultForm, review: false, translateAfterRender: true },
+    });
+    await until(() => job.status === 'done');
+    const url = job.translation?.url!;
+    expect(job.settings.translateAfterRender).toBe(true);
+    const result = await queue.saveTranslation(job.id, [
+      { text: '人工译文', startMs: 0, endMs: 1000 },
+    ]);
+    expect(result.status).toBe('done');
+    expect(result.props?.lines[0].text).toBe('original');
+    expect(result.output).toBe(job.output);
+    expect(job.settings.translateAfterRender).toBe(false);
+    const written = files.filter((item) => item.content.includes('人工译文'));
+    expect(written).toHaveLength(1);
+    expect(written[0].file.endsWith(url.slice('/outputs/'.length))).toBe(true);
+    await expect(queue.saveTranslation(job.id, [{ text: '', startMs: 0, endMs: 1000 }])).rejects.toThrow();
+  });
+  it('译文正在生成时拒绝人工落盘，避免写到同一份文件', async () => {
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const queue = translationQueue(undefined, async () => {
+      await gate;
+      return ['译文'];
+    });
+    const [job] = queue.submit({ files: [{ assetId: 'a' }], settings: defaultForm });
+    await until(() => Boolean(job.props));
+    const translating = queue.translate(job.id, 'zh', 'deepl');
+    await expect(queue.saveTranslation(job.id, [])).rejects.toThrow('正在生成');
+    release();
+    await translating;
+  });
+  it('没有关联译文或路径不合法时拒绝写入', async () => {
+    const queue = translationQueue();
+    const [job] = queue.submit({ files: [{ assetId: 'a' }], settings: defaultForm });
+    await until(() => job.status === 'awaiting-review');
+    await expect(queue.saveTranslation(job.id, [])).rejects.toThrow('还没有关联译文字幕');
+    job.translation = { language: 'zh', url: '/media/escape.srt', createdAt: '' };
+    await expect(queue.saveTranslation(job.id, [])).rejects.toThrow('地址不合法');
+  });
+});

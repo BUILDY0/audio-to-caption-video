@@ -63,12 +63,18 @@ export const VideoPreview = ({
   playerRef,
   stageStyle,
   translationUrl,
+  translationLines,
 }: {
   inputProps: VideoProps;
   playerRef?: Ref<PlayerRef>;
   stageStyle?: CSSProperties;
   /** 任务已有译文字幕时的 SRT 地址，传入后才会出现「翻译字幕预览」勾选框。 */
   translationUrl?: string;
+  /**
+   * 校对弹窗的内存译文（暂存草稿或已保存译文）：传入时直接用于预览，不再请求 SRT。
+   * 勾选框与叠加字幕仍完全复用主窗口的样式与渲染逻辑。
+   */
+  translationLines?: Caption[] | null;
 }) => {
   const stage = useRef<HTMLDivElement>(null);
   const player = useRef<PlayerRef | null>(null);
@@ -152,17 +158,25 @@ export const VideoPreview = ({
     return () => document.removeEventListener('keydown', onKeyDown);
   }, [durationInFrames, inputProps.fps]);
   const [translationOn, setTranslationOn] = useState(false);
-  const [translationLines, setTranslationLines] = useState<Caption[]>([]);
+  const [loadedLines, setLoadedLines] = useState<Caption[]>([]);
   const [translationText, setTranslationText] = useState('');
   const [translationError, setTranslationError] = useState('');
   const [translationLoading, setTranslationLoading] = useState(false);
-  // 译文只以 SRT 文件形式保存，预览时读取一次，不进入 VideoProps 渲染契约。
-  // 只看资源是否可用，不看任务状态：待渲染 / 等待渲染的任务同样能预览；重载时重新读取。
+  const inlineLines = Array.isArray(translationLines) ? translationLines : null;
   useEffect(() => {
     setTranslationOn(false);
-    setTranslationLines([]);
+  }, [translationUrl, reloadToken]);
+  // 译文只以 SRT 文件形式保存，主窗口预览时读取一次，不进入 VideoProps 渲染契约。
+  // 只看资源是否可用，不看任务状态：待渲染 / 等待渲染的任务同样能预览；重载时重新读取。
+  useEffect(() => {
     setTranslationText('');
     setTranslationError('');
+    if (inlineLines) {
+      setLoadedLines(inlineLines);
+      setTranslationLoading(false);
+      return;
+    }
+    setLoadedLines([]);
     setTranslationLoading(Boolean(translationUrl));
     if (!translationUrl) return;
     let active = true;
@@ -174,7 +188,7 @@ export const VideoPreview = ({
       })
       .then((text) => {
         if (!active) return;
-        setTranslationLines(parseCaptionFile(text, 'translation.srt', [], inputProps.durationMs));
+        setLoadedLines(parseCaptionFile(text, 'translation.srt', [], inputProps.durationMs));
         setTranslationLoading(false);
       })
       .catch((error: unknown) => {
@@ -186,16 +200,16 @@ export const VideoPreview = ({
       active = false;
       controller.abort();
     };
-  }, [translationUrl, inputProps.durationMs, reloadToken]);
+  }, [translationUrl, inlineLines, inputProps.durationMs, reloadToken]);
   // 跟随播放器帧号显示当前时间段的译文，间隙与视频结束后不显示。
   useEffect(() => {
-    if (!playerInstance || !translationOn || !translationLines.length) {
+    if (!playerInstance || !translationOn || !loadedLines.length) {
       setTranslationText('');
       return;
     }
     const sync = ({ detail }: { detail: { frame: number } }) => {
       const nowMs = (detail.frame / inputProps.fps) * 1000;
-      setTranslationText(captionAtTime(translationLines, nowMs)?.text ?? '');
+      setTranslationText(captionAtTime(loadedLines, nowMs)?.text ?? '');
     };
     playerInstance.addEventListener('frameupdate', sync);
     playerInstance.addEventListener('seeked', sync);
@@ -204,7 +218,7 @@ export const VideoPreview = ({
       playerInstance.removeEventListener('frameupdate', sync);
       playerInstance.removeEventListener('seeked', sync);
     };
-  }, [playerInstance, translationOn, translationLines, inputProps.fps]);
+  }, [playerInstance, translationOn, loadedLines, inputProps.fps]);
   const renderCustomControls = () => (
     <div
       className="acv-seek-controls"
@@ -251,14 +265,14 @@ export const VideoPreview = ({
         hovered.current = false;
       }}
     >
-      {translationUrl && (
+      {(translationUrl || inlineLines) && (
         <div className="translation-preview-toggle">
           <label className="checkbox">
             <input
               type="checkbox"
               aria-label="翻译字幕预览"
               checked={translationOn}
-              disabled={translationLoading || !translationLines.length}
+              disabled={translationLoading || !loadedLines.length}
               title={translationLoading ? '译文字幕加载中…' : translationError || undefined}
               onChange={(event) => setTranslationOn(event.target.checked)}
             />
@@ -324,12 +338,30 @@ export const VideoPreview = ({
 };
 
 /** 校对弹窗右侧预览：显示播放位置，并可复制为时间轴可直接使用的秒数。 */
-export const CaptionPreview = ({ inputProps }: { inputProps: VideoProps }) => {
+export const CaptionPreview = ({
+  inputProps,
+  translationLines,
+  playerRef,
+}: {
+  inputProps: VideoProps;
+  /** 传入后预览叠加层可直接勾选显示当前译文字幕（草稿或已保存译文）。 */
+  translationLines?: Caption[] | null;
+  /** 把播放器实例交给弹窗，用于快速定位、填入时间戳与滚动跟随。 */
+  playerRef?: Ref<PlayerRef>;
+}) => {
   const stageArea = useRef<HTMLDivElement>(null);
   const [area, setArea] = useState({ width: 0, height: 0 });
   const [player, setPlayer] = useState<PlayerRef | null>(null);
   const [frame, setFrame] = useState(0);
   const [feedback, setFeedback] = useState('');
+  const attachPlayer = useCallback(
+    (instance: PlayerRef | null) => {
+      setPlayer(instance);
+      if (typeof playerRef === 'function') playerRef(instance);
+      else if (playerRef) (playerRef as { current: PlayerRef | null }).current = instance;
+    },
+    [playerRef],
+  );
   useLayoutEffect(() => {
     const element = stageArea.current!;
     const update = () => setArea({ width: element.clientWidth, height: element.clientHeight });
@@ -382,7 +414,8 @@ export const CaptionPreview = ({ inputProps }: { inputProps: VideoProps }) => {
       <div className="caption-preview-stage" ref={stageArea}>
         <VideoPreview
           inputProps={inputProps}
-          playerRef={setPlayer}
+          playerRef={attachPlayer}
+          translationLines={translationLines}
           stageStyle={area.width > 0 ? { width: fitted.width, height: fitted.height } : undefined}
         />
       </div>

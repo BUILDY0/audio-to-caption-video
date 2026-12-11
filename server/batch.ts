@@ -121,6 +121,14 @@ function contentSettings(settings: FormSettings) {
   for (const key of transcriptionKeys) delete rest[key];
   return rest;
 }
+/** 译文产物只允许写回 job 已关联的 /outputs/*.srt，防止任意路径写入。 */
+function translationOutputFile(url: string) {
+  if (!url.startsWith('/outputs/')) throw new Error('译文字幕地址不合法');
+  const name = decodeURIComponent(url.slice('/outputs/'.length)).split('/').at(-1) ?? '';
+  if (!name || name.includes('..') || !/\.srt$/i.test(name))
+    throw new Error('译文字幕文件名不合法');
+  return name;
+}
 function validateSettings(settings: FormSettings) {
   for (const key of ['bgImage', 'titleImage'] as const) {
     if (settings[key] && !isKnownImageUrl(settings[key]))
@@ -284,6 +292,33 @@ export class BatchQueue extends EventEmitter {
     this.update(job, { translation: entry, translationMs: Date.now() - translationStart });
     return { language, url, backend };
   }
+  /**
+   * 手动生成或人工保存译文都已产出 job 关联译文产物：编排里的翻译子任务视为完成并跳过。
+   * execute() 在渲染结束后才读取这个开关，因此只动 settings，不改 Job.status。
+   */
+  private skipScheduledTranslation(job: Job) {
+    if (!job.settings.translateAfterRender) return;
+    this.update(job, { settings: { ...job.settings, translateAfterRender: false } });
+  }
+  /**
+   * 人工校对译文落盘：只覆盖 job 已关联的译文 SRT，不改 job.props、成片与 Job.status。
+   * 与暂存草稿无关，前端只在「保存字幕」/「保存并渲染」时调用。
+   */
+  async saveTranslation(id: string, rawLines: unknown) {
+    const job = this.get(id);
+    // 编排翻译正在写同一份文件时拒绝人工落盘，避免刚保存的译文被随后覆盖。
+    if (this.translating.has(job.id)) throw new Error('该任务的译文正在生成，请稍候再保存');
+    if (!job.translation?.url || !job.props)
+      throw new Error('任务还没有关联译文字幕，无法保存译文');
+    const lines = validateTimeline(captionSchema.array().parse(rawLines), job.props.durationMs);
+    await this.services.writeFile(
+      path.join(OUT, translationOutputFile(job.translation.url)),
+      toSrt(lines),
+      'utf8',
+    );
+    this.skipScheduledTranslation(job);
+    return job;
+  }
   /** 手动翻译是独立任务：不改 Job 状态、不进 pump()，只用 translating 集合防重复点击。 */
   async translate(
     id: string,
@@ -297,7 +332,9 @@ export class BatchQueue extends EventEmitter {
     if (this.translating.has(id)) throw new Error('该任务的译文正在生成，请稍候');
     this.translating.add(id);
     try {
-      return await this.writeTranslation(job, language, backend, onRatio);
+      const result = await this.writeTranslation(job, language, backend, onRatio);
+      this.skipScheduledTranslation(job);
+      return result;
     } finally {
       this.translating.delete(id);
     }

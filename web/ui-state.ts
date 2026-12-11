@@ -370,10 +370,44 @@ export function bytes(value: number | null) {
 }
 export const draftSignature = (settings: FormSettings, lines: Caption[]) =>
   JSON.stringify({ settings: formSchema.parse(settings), lines });
-/** 编辑区字幕的可读校验提示，空文字与越界时间分别说明。 */
-export function captionProblem(lines: Caption[], durationMs: number) {
+/** 字符数按 Unicode 码点计算，连续空白按一个空格计，避免换行符影响字数判断。 */
+export function captionLength(text: string) {
+  return [...text.replace(/\s+/g, ' ').trim()].length;
+}
+export type CaptionProblemOptions = {
+  /** 关闭「时间轴不重叠」时跳过顺序/重叠校验，但仍检查是否超出音频时长。 */
+  noOverlap?: boolean;
+  /** 开启「每行字数限制」后校验每行字符数上限。 */
+  maxChars?: number;
+};
+/** 编辑区字幕的可读校验提示，空文字、字数与越界/重叠时间分别说明。 */
+export function captionProblem(
+  lines: Caption[],
+  durationMs: number,
+  options: CaptionProblemOptions = {},
+) {
   const parsed = captionSchema.array().safeParse(lines);
-  if (!parsed.success) return '每行字幕都要填写文字，且结束时间必须晚于开始时间。';
+  if (!parsed.success) {
+    const path = parsed.error.issues[0]?.path[0];
+    const index = typeof path === 'number' ? path + 1 : 1;
+    return `第 ${index} 行字幕要填写文字，且结束时间必须晚于开始时间。`;
+  }
+  if (options.maxChars && Number.isFinite(options.maxChars) && options.maxChars >= 1) {
+    const index = parsed.data.findIndex((line) => captionLength(line.text) > options.maxChars!);
+    if (index >= 0) return `第 ${index + 1} 行超出每行 ${options.maxChars} 字限制，请拆分或调整限制。`;
+  }
+  const timelineProblem = (index: number) =>
+    `第 ${index + 1} 行字幕时间必须按顺序排列、不重叠且不超过音频时长`;
+  const beyond = parsed.data.findIndex((line) => line.endMs > durationMs + 50);
+  if (beyond >= 0) return timelineProblem(beyond);
+  if (options.noOverlap === false) return '';
+  let previousEnd = 0;
+  const overlap = parsed.data.findIndex((line) => {
+    const bad = line.startMs < previousEnd - 1;
+    previousEnd = line.endMs;
+    return bad;
+  });
+  if (overlap >= 0) return timelineProblem(overlap);
   try {
     validateTimeline(parsed.data, durationMs);
     return '';
