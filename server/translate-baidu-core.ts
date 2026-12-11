@@ -22,6 +22,7 @@ export const salt = () => randomUUID().replace(/-/g, '');
 
 export type RequestState = { interval: number; lastAt: number; deadline: number };
 export type TranslatorRequest = (chunk: string[], state: RequestState) => Promise<string[] | null>;
+export type AlignFn = (data: unknown, chunk: string[]) => string[] | null;
 export type BaiduReply = {
   error_code?: unknown;
   error_msg?: unknown;
@@ -152,13 +153,14 @@ export function requestWith(
   headers: Record<string, string>,
   bodyFor: (chunk: string[]) => URLSearchParams | string,
   extraHints: Record<string, string> = {},
+  align: AlignFn = (data, chunk) => alignBaidu(data, chunk, extraHints),
 ): TranslatorRequest {
   return async (chunk, state) => {
     await waitForSlot(state);
     const remaining = state.deadline - Date.now();
     if (remaining <= 0) throw new BaiduError(DEADLINE);
     const data = await fetchBaidu(endpoint, bodyFor(chunk), headers, Math.min(TIMEOUT, remaining));
-    return alignBaidu(data, chunk, extraHints);
+    return align(data, chunk);
   };
 }
 
@@ -217,6 +219,7 @@ export async function probeWith(
   extraHints: Record<string, string>,
   missing: string,
   reason: string,
+  align: AlignFn = (data, chunk) => alignBaidu(data, chunk, extraHints),
 ): Promise<{ available: boolean; reason: string }> {
   if (missing) return { available: false, reason: missing };
   const probe = ['Hello'];
@@ -230,7 +233,7 @@ export async function probeWith(
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const data = await fetchBaidu(endpoint, bodyFor(probe), headers, attempt === 0 ? 5000 : 3000);
-      if (!alignBaidu(data, probe, extraHints))
+      if (!align(data, probe))
         return { available: false, reason: '百度翻译返回非预期响应，请检查开发者信息与服务状态' };
       return { available: true, reason };
     } catch (e) {

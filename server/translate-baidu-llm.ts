@@ -1,13 +1,16 @@
 import { baiduLanguage, type TranslationLanguage } from '../src/translation-languages';
 import { baiduSign } from './translate-baidu';
 import {
+  alignBaidu,
   BaiduError,
   checkLimits,
+  clean,
   probeWith,
   requestState,
   requestWith,
   salt,
   translateChunks,
+  type BaiduReply,
 } from './translate-baidu-core';
 
 /** 大模型文本翻译 API: https://fanyi-api.baidu.com/doc/21 */
@@ -91,6 +94,51 @@ export function baiduLlmBody(
   return config.apiKey ? JSON.stringify(payload) : new URLSearchParams(payload);
 }
 
+/**
+ * The llm model sometimes splits one cue at punctuation (e.g. "And then..." →
+ * "And then." + ".."), so trans_result has more rows than the batch. Merge adjacent
+ * rows only when their src joins back to the original cue; never reorder or drop a cue.
+ */
+export function alignBaiduLlm(data: unknown, chunk: string[]): string[] | null {
+  const exact = alignBaidu(data, chunk, BAIDU_LLM_ERROR_HINTS);
+  if (exact) return exact;
+  const rows = ((data ?? {}) as BaiduReply).trans_result;
+  if (!Array.isArray(rows) || rows.length <= chunk.length) return null;
+  const srcOf = (row: (typeof rows)[number]) => (typeof row?.src === 'string' ? row.src.trim() : '');
+  const dstOf = (row: (typeof rows)[number]) =>
+    typeof row?.dst === 'string' ? clean(row.dst) : '';
+  const norm = (text: string) => text.replace(/\s+/g, ' ').trim();
+  const out: string[] = [];
+  let cursor = 0;
+  for (const cue of chunk) {
+    const target = norm(cue);
+    let matched = false;
+    for (const joiner of ['', ' ']) {
+      let accSrc = '',
+        accDst = '';
+      let i = cursor;
+      while (i < rows.length && accSrc.length <= target.length + 8) {
+        accSrc += (accSrc ? joiner : '') + srcOf(rows[i]);
+        accDst += (accDst ? joiner : '') + dstOf(rows[i]);
+        i++;
+        if (norm(accSrc) === target) {
+          matched = true;
+          break;
+        }
+      }
+      if (matched) {
+        const text = clean(accDst);
+        if (!text) return null;
+        out.push(text);
+        cursor = i;
+        break;
+      }
+    }
+    if (!matched) return null;
+  }
+  return cursor === rows.length && out.length === chunk.length ? out : null;
+}
+
 function options(config: BaiduLlmConfig, target: TranslationLanguage) {
   return {
     endpoint: BAIDU_LLM_ENDPOINT,
@@ -119,7 +167,7 @@ export async function translateWithBaiduLlm(
   const { endpoint, headers, bodyFor } = options(config, target);
   return translateChunks(
     texts,
-    requestWith(endpoint, headers, bodyFor, BAIDU_LLM_ERROR_HINTS),
+    requestWith(endpoint, headers, bodyFor, BAIDU_LLM_ERROR_HINTS, alignBaiduLlm),
     requestState(config.qps, BAIDU_LLM_MAX_QPS),
     onProgress,
   );
@@ -137,5 +185,6 @@ export async function probeBaiduLlm(): Promise<{ available: boolean; reason: str
     BAIDU_LLM_ERROR_HINTS,
     missing(config),
     `已配置 ACV_BAIDU_TRANSLATE_APPID 与 ${config.apiKey ? 'ACV_BAIDU_TRANSLATE_API_KEY' : 'ACV_BAIDU_TRANSLATE_SECRET'}（大模型文本翻译 ${config.model}，${quota}，QPS=10）`,
+    alignBaiduLlm,
   );
 }

@@ -14,6 +14,7 @@ import {
   BAIDU_LLM_ENDPOINT,
   BAIDU_LLM_ERROR_HINTS,
   BAIDU_LLM_MAX_QPS,
+  alignBaiduLlm,
   baiduLlmBody,
   baiduLlmConfig,
   baiduLlmHeaders,
@@ -149,6 +150,58 @@ describe('大模型文本翻译 (API Key)', () => {
     });
     process.env.ACV_BAIDU_TRANSLATE_REFERENCE = 'x'.repeat(501);
     await expect(translateWithBaiduLlm(['Hello'], 'zh')).rejects.toThrow('500 字符');
+  });
+
+  it('merges rows the llm model split at punctuation without reordering cues', () => {
+    const chunk = ['Oh, I had no idea.', 'And then...', 'The third one is Indiana Jones.'];
+    const data = {
+      trans_result: [
+        { src: 'Oh, I had no idea.', dst: '哦，我完全不知道。' },
+        { src: 'And then.', dst: '然后。' },
+        { src: '..', dst: '..' },
+        { src: 'The third one is Indiana Jones.', dst: '第三部是《印第安纳琼斯》。' },
+      ],
+    };
+    expect(alignBaiduLlm(data, chunk)).toEqual([
+      '哦，我完全不知道。',
+      '然后。..',
+      '第三部是《印第安纳琼斯》。',
+    ]);
+    expect(
+      alignBaiduLlm(
+        { trans_result: [...data.trans_result, { src: 'extra', dst: '多余' }] },
+        chunk,
+      ),
+    ).toBeNull();
+    expect(
+      alignBaiduLlm(
+        {
+          trans_result: [
+            { src: 'other', dst: '别的' },
+            { src: '..', dst: '..' },
+            { src: chunk[2], dst: '第三部' },
+          ],
+        },
+        chunk,
+      ),
+    ).toBeNull();
+  });
+
+  it('keeps a full batch when llm returns one extra split row', async () => {
+    const texts = Array.from({ length: 25 }, (_, i) => 'Line ' + i + '.');
+    const fetchMock = vi.fn((_url: unknown, init: { body: URLSearchParams | string }) => {
+      const chunk = qOf(init.body).split('\n');
+      const result = [];
+      for (const text of chunk) {
+        if (text === 'Line 3.')
+          result.push({ src: 'Line 3', dst: '译3' }, { src: '.', dst: '。' });
+        else result.push({ src: text, dst: '译:' + text });
+      }
+      return reply({ trans_result: result });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    expect(await translateWithBaiduLlm(texts, 'zh')).toHaveLength(25);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it('explains LLM-only error codes', () => {
