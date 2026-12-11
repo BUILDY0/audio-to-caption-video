@@ -724,7 +724,7 @@ describe('渲染后翻译列入任务调度', () => {
     expect(job.translation).toBeUndefined();
     expect(job.translationMs).toBeUndefined();
   });
-  it('翻译占用调度槽，jobConcurrency=1 时不启动下一任务', async () => {
+  it('在线翻译不占计算槽，jobConcurrency=1 时下一任务继续推进', async () => {
     let release = () => {};
     const gate = new Promise<void>((resolve) => {
       release = resolve;
@@ -743,10 +743,43 @@ describe('渲染后翻译列入任务调度', () => {
       settings: { ...settings, jobConcurrency: 1 },
     });
     await until(() => first.status === 'translating');
-    expect(second.status).toBe('pending');
+    // I/O 准入池与计算槽分离：首个任务等在翻译上，第二个任务仍能渲染完并进入翻译。
+    await until(() => second.status === 'translating');
+    expect(first.status).toBe('translating');
     release();
     await until(() => first.status === 'done' && second.status === 'done');
     expect(second.translation?.language).toBe('zh');
+  });
+  it('I/O 准入池最多同时执行两个在线翻译', async () => {
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let active = 0;
+    let peak = 0;
+    const { queue } = translatedQueue({
+      getTranslator: () => ({
+        id: 'deepl',
+        translate: async (texts: string[]) => {
+          active++;
+          peak = Math.max(peak, active);
+          await gate;
+          active--;
+          return texts.map(() => '译文');
+        },
+      }),
+    });
+    const jobs = queue.submit({
+      files: [{ assetId: 'a' }, { assetId: 'b' }, { assetId: 'c' }],
+      settings: { ...settings, jobConcurrency: 2 },
+    });
+    await until(() => active === 2);
+    expect(jobs.filter((job) => job.status === 'translating')).toHaveLength(3);
+    expect(peak).toBe(2);
+    release();
+    await until(() => jobs.every((job) => job.status === 'done'));
+    expect(peak).toBe(2);
+    expect(jobs.every((job) => job.translation?.language === 'zh')).toBe(true);
   });
   it('旧任务加载时补齐配置默认值，翻译中任务按重启中断处理', async () => {
     const legacy = [
@@ -812,6 +845,83 @@ describe('批量任务调度', () => {
     const result = queue.batchAction('cancel', [job.id, 'missing']);
     expect(result.changed).toBe(1);
     expect(result.errors).toEqual([{ id: 'missing', error: '任务不存在' }]);
+  });
+});
+
+describe('阶段级计算槽', () => {
+  it('等待 GPU 串行锁不占计算槽，其它任务仍可完成', async () => {
+    let releaseGpu = () => {};
+    const gpuWork = new Promise<void>((resolve) => {
+      releaseGpu = resolve;
+    });
+    let selections = 0;
+    const captions = [{ text: 'original', startMs: 0, endMs: 1000 }];
+    const queue = createQueue({
+      selectAdapter: async () => {
+        const index = ++selections;
+        const id = index <= 2 ? ('faster-whisper' as const) : ('whisper-cpp' as const);
+        return {
+          adapter: {
+            id,
+            isAvailable: async () => true,
+            transcribe: async () => {
+              if (index === 1) await gpuWork;
+              return captions;
+            },
+          },
+          modelId: 'tiny.en',
+        };
+      },
+    });
+    const [first, second, third] = queue.submit({
+      files: [{ assetId: 'a' }, { assetId: 'b' }, { assetId: 'c' }],
+      settings: { ...defaultForm, review: false, jobConcurrency: 2 },
+    });
+    // 第一个任务持有 GPU 转录、第二个任务在等锁，两者都不应挡住第三个任务的 CPU 阶段。
+    await until(() => third.status === 'done');
+    expect(first.status).toBe('transcribing');
+    expect(second.status).toBe('transcribing');
+    expect(second.stage).toBe('等待 GPU 转录空闲');
+    releaseGpu();
+    await until(() => first.status === 'done' && second.status === 'done');
+    expect(first.props?.lines[0].text).toBe('original');
+  });
+  it('大批量混合阶段完成后不残留计算槽或准入等待者', async () => {
+    const queue = createQueue({
+      getTranslator: () => ({
+        id: 'deepl',
+        translate: async (texts: string[]) => {
+          await new Promise((r) => setTimeout(r, 1));
+          return texts.map(() => '译文');
+        },
+      }),
+      renderVideo: async () => {
+        await new Promise((r) => setTimeout(r, 1));
+      },
+    });
+    const jobs = queue.submit({
+      files: Array.from({ length: 20 }, (_, i) => ({ assetId: 'a' + i })),
+      settings: {
+        ...defaultForm,
+        review: false,
+        translateAfterRender: true,
+        jobConcurrency: 2,
+      },
+    });
+    await until(() => jobs.every((job) => job.status === 'done'));
+    expect(jobs.every((job) => job.translation?.language === 'zh')).toBe(true);
+    const internals = queue as unknown as {
+      running: number;
+      ioRunning: number;
+      slotWaiters: unknown[];
+      ioWaiters: unknown[];
+    };
+    expect([
+      internals.running,
+      internals.ioRunning,
+      internals.slotWaiters.length,
+      internals.ioWaiters.length,
+    ]).toEqual([0, 0, 0, 0]);
   });
 });
 

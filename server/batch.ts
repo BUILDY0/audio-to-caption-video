@@ -87,6 +87,18 @@ const runningStatuses: JobStatus[] = [
   'rendering',
   'translating',
 ];
+/** 计算槽硬上限，与 formSchema.jobConcurrency.max(2) 一致。 */
+const MAX_COMPUTE_SLOTS = 2;
+/** 在线翻译是 I/O 型阶段，不占计算槽，只限制同时发出的请求数。 */
+const TRANSLATION_SLOTS = 2;
+type Admission = {
+  job: Job;
+  signal: AbortSignal;
+  release: () => void;
+  fail: () => void;
+};
+/** 一个计算阶段当前是否持有计算槽；等待 GPU 令牌时会临时归还。 */
+type StageSlot = { held: boolean };
 /** 渲染完成前可临时调整渲染后翻译动作；与 web/ui-state.ts canSetTranslation 一致。 */
 const postRenderStatuses: JobStatus[] = [
   'pending',
@@ -156,7 +168,11 @@ export class BatchQueue extends EventEmitter {
     this.services = { ...queueServices, ...overrides };
   }
   jobs: Job[] = [];
+  /** 只统计真正在执行 CPU/GPU 阶段的槽位；等待 GPU 令牌与在线翻译不占槽。 */
   private running = 0;
+  private slotWaiters: Admission[] = [];
+  private ioRunning = 0;
+  private ioWaiters: Admission[] = [];
   private active = new Set<string>();
   private controllers = new Map<string, AbortController>();
   private writes = Promise.resolve();
@@ -339,7 +355,7 @@ export class BatchQueue extends EventEmitter {
       this.translating.delete(id);
     }
   }
-  /** 渲染完成后的调度步骤：运行在 execute 内，占用同一个 pump 计算槽，受 jobConcurrency 约束。 */
+  /** 渲染完成后的调度步骤：运行在 execute 内，但走 I/O 准入池，不占 pump 计算槽。 */
   private async runScheduledTranslation(job: Job, signal: AbortSignal) {
     if (!job.props?.lines.length) return;
     if (this.translating.has(job.id)) throw new Error('该任务的译文正在生成，请稍候');
@@ -556,12 +572,118 @@ export class BatchQueue extends EventEmitter {
     if (!job) throw new Error('任务不存在');
     return job;
   }
+  /** 通用准入等待：取消时把自己从队列摘除，不占已发放的额度。 */
+  private enqueue(waiters: Admission[], job: Job, signal: AbortSignal) {
+    signal.throwIfAborted();
+    return new Promise<void>((resolve, reject) => {
+      const entry: Admission = { job, signal, release: () => {}, fail: () => {} };
+      const cleanup = () => {
+        const index = waiters.indexOf(entry);
+        if (index >= 0) waiters.splice(index, 1);
+        signal.removeEventListener('abort', entry.fail);
+      };
+      entry.release = () => {
+        cleanup();
+        resolve();
+      };
+      entry.fail = () => {
+        cleanup();
+        reject(signal.reason ?? new Error('已取消'));
+      };
+      signal.addEventListener('abort', entry.fail, { once: true });
+      waiters.push(entry);
+    });
+  }
+  private canGrantSlot(job: Job) {
+    return this.running < MAX_COMPUTE_SLOTS && this.running < job.settings.jobConcurrency;
+  }
+  private grantSlots() {
+    for (const entry of [...this.slotWaiters]) {
+      if (this.running >= MAX_COMPUTE_SLOTS) break;
+      if (this.running >= entry.job.settings.jobConcurrency) continue;
+      this.running++;
+      entry.release();
+    }
+  }
+  private releaseSlot() {
+    this.running--;
+    this.grantSlots();
+  }
+  private async acquireSlot(job: Job, signal: AbortSignal) {
+    signal.throwIfAborted();
+    if (this.canGrantSlot(job)) {
+      this.running++;
+      return;
+    }
+    // 大批量排队不逐条 update()，避免 SSE 全量快照风暴；状态仍由 status/progress 表达。
+    await this.enqueue(this.slotWaiters, job, signal);
+    try {
+      signal.throwIfAborted();
+    } catch (e) {
+      // grantSlots() 已为这个等待者加了额度，取消后必须归还。
+      this.releaseSlot();
+      throw e;
+    }
+  }
+  /** 计算阶段：只有真正在执行 CPU/GPU 工作时才持槽。 */
+  private async runStage<T>(
+    job: Job,
+    signal: AbortSignal,
+    run: (slot: StageSlot) => Promise<T>,
+  ): Promise<T> {
+    await this.acquireSlot(job, signal);
+    const slot: StageSlot = { held: true };
+    try {
+      return await run(slot);
+    } finally {
+      if (slot.held) {
+        slot.held = false;
+        this.releaseSlot();
+      }
+    }
+  }
+  private releaseStageSlot(slot: StageSlot) {
+    if (!slot.held) return;
+    slot.held = false;
+    this.releaseSlot();
+  }
+  private async reacquireStageSlot(job: Job, signal: AbortSignal, slot: StageSlot) {
+    if (slot.held) return;
+    await this.acquireSlot(job, signal);
+    slot.held = true;
+  }
+  private grantTranslationSlots() {
+    for (const entry of [...this.ioWaiters]) {
+      if (this.ioRunning >= TRANSLATION_SLOTS) break;
+      this.ioRunning++;
+      entry.release();
+    }
+  }
+  private releaseTranslationSlot() {
+    this.ioRunning--;
+    this.grantTranslationSlots();
+  }
+  /** 在线翻译等 I/O 阶段：不占计算槽，只受独立准入池限流。 */
+  private async runTranslationStage<T>(job: Job, signal: AbortSignal, run: () => Promise<T>) {
+    signal.throwIfAborted();
+    if (this.ioRunning >= TRANSLATION_SLOTS) {
+      await this.enqueue(this.ioWaiters, job, signal);
+      try {
+        signal.throwIfAborted();
+      } catch (e) {
+        this.releaseTranslationSlot();
+        throw e;
+      }
+    } else this.ioRunning++;
+    try {
+      return await run();
+    } finally {
+      this.releaseTranslationSlot();
+    }
+  }
   private pump() {
     for (const job of this.jobs) {
-      if (this.running >= 2) break;
       if (!['pending', 'render-pending'].includes(job.status) || this.active.has(job.id)) continue;
-      if (this.running >= job.settings.jobConcurrency) continue;
-      this.running++;
       this.active.add(job.id);
       const controller = new AbortController();
       this.controllers.set(job.id, controller);
@@ -582,12 +704,12 @@ export class BatchQueue extends EventEmitter {
             });
         })
         .finally(() => {
-          this.running--;
           this.active.delete(job.id);
           this.controllers.delete(job.id);
           this.pump();
         });
     }
+    this.grantSlots();
   }
   private async execute(job: Job, signal: AbortSignal) {
     this.update(job, {
@@ -595,101 +717,151 @@ export class BatchQueue extends EventEmitter {
       finishedAt: undefined,
     });
     if (!job.props) {
-      this.update(job, {
-        status: 'normalizing',
-        stage: '音频归一化（16kHz / 单声道）',
-        progress: 2,
-      });
-      const asset = this.services.getAsset(job.assetId, 'audio');
-      const normalized = await this.services.normalizeAudio(
-        path.join(UPLOADS, asset.filename),
-        job.id,
-        signal,
+      const hasLines = await this.runStage(job, signal, (slot) =>
+        this.transcribeStage(job, signal, slot),
       );
-      if (job.settings.speechStartSec * 1000 >= normalized.durationMs)
-        throw new Error('语音起点不能超出音频时长');
-      const asrPath = await this.services.trimForAsr(
-        normalized.path,
-        job.id,
-        job.settings.speechStartSec,
-        signal,
-      );
-      const req = {
-        audioPath: asrPath,
-        durationMs: normalized.durationMs,
-        speechStartSec: job.settings.speechStartSec,
-        language: job.settings.language,
-        modelId: job.settings.modelId,
-        backend: job.settings.backend,
-        signal,
-        onProgress: (p: number) => this.update(job, { progress: Math.round(5 + p * 30) }),
-      };
-      let selection = await this.services.selectAdapter(req);
-      signal.throwIfAborted();
-      const transcriptionStart = Date.now();
-      this.update(job, {
-        status: 'transcribing',
-        stage: '离线语音转录（首次会安装 CPU 引擎）',
-        progress: 5,
-        backendUsed: selection.adapter.id,
-        modelUsed: selection.modelId,
-        notice: selection.notice,
-      });
-      let captions: Caption[];
-      try {
-        if (selection.adapter.id === 'faster-whisper') {
-          captions = await gpuGate.run(
-            () => selection.adapter.transcribe({ ...req, modelId: selection.modelId }),
-            signal,
-          );
-        } else
-          captions = await selection.adapter.transcribe({ ...req, modelId: selection.modelId });
-      } catch (e) {
-        if (
-          signal.aborted ||
-          job.settings.backend !== 'auto' ||
-          selection.adapter.id !== 'faster-whisper'
-        )
-          throw e;
-        const cpuModel = getModel(getModel(job.settings.modelId).cpuModelId);
-        if (!(await isModelInstalled(cpuModel)))
-          throw new Error('GPU 失败且回退 CPU 模型未安装：' + String(e));
-        selection = { adapter: cpuAdapter, modelId: cpuModel.id };
-        this.update(job, {
-          backendUsed: 'whisper-cpp',
-          modelUsed: cpuModel.id,
-          notice: 'GPU 转录失败，已回退 CPU：' + String(e),
-        });
-        captions = await cpuAdapter.transcribe({ ...req, modelId: cpuModel.id });
-      }
-      // Model timing takes priority: no character-proportional splitting for new jobs.
-      const lines = preserveAsrCaptions(captions, normalized.durationMs);
-      signal.throwIfAborted();
-      const props = videoPropsSchema.parse({
-        ...job.settings,
-        audioSrc: API_ORIGIN + '/media/' + job.id + '.wav',
-        durationMs: normalized.durationMs,
-        title: job.title,
-        lines,
-      });
-      const srt = job.stem + '.srt';
-      await this.services.writeFile(path.join(OUT, srt), toSrt(lines), 'utf8');
-      this.update(job, {
-        props,
-        srt: '/outputs/' + encodeURIComponent(srt),
-        progress: 40,
-        transcriptionMs: Date.now() - transcriptionStart,
-        sourceCaptions: captions.map((c) => ({ ...c })),
-        transcriptionConfig: getTranscriptionConfig(job.settings),
-      });
       if (job.settings.review) {
         this.update(job, {
           status: 'awaiting-review',
-          stage: lines.length ? '等待人工校对' : '未识别到语音，请校对或检查模型 / 语言',
+          stage: hasLines ? '等待人工校对' : '未识别到语音，请校对或检查模型 / 语言',
         });
         return;
       }
     }
+    const renderMs = await this.runStage(job, signal, () => this.renderStage(job, signal));
+    signal.throwIfAborted();
+    // 渲染完成后才读取开关：渲染期间通过任务行「需翻译」的临时修改在这里生效。
+    const translate = job.settings.translateAfterRender;
+    this.update(job, {
+      status: translate ? 'translating' : 'done',
+      stage: translate
+        ? `正在生成${translationLanguageLabel(job.settings.translateLanguage)}译文字幕`
+        : '已完成',
+      progress: translate ? 99 : 100,
+      output: '/outputs/' + encodeURIComponent(job.stem + '.mp4'),
+      outputStale: false,
+      renderMs,
+      finishedAt: new Date().toISOString(),
+    });
+    if (!translate) return;
+    try {
+      await this.runTranslationStage(job, signal, () => this.runScheduledTranslation(job, signal));
+      signal.throwIfAborted();
+    } catch (e) {
+      if (signal.aborted) throw e;
+      // 成片已经完成：翻译失败只记录提示，不把任务打回失败态。
+      this.update(job, {
+        notice: '渲染已完成，自动翻译失败：' + (e instanceof Error ? e.message : String(e)),
+      });
+    }
+    this.update(job, {
+      status: 'done',
+      stage: '已完成',
+      progress: 100,
+      finishedAt: new Date().toISOString(),
+    });
+  }
+  /** 归一化 → 转录 → 写 props；GPU 转录等待串行锁时不占计算槽。 */
+  private async transcribeStage(job: Job, signal: AbortSignal, slot: StageSlot) {
+    this.update(job, {
+      status: 'normalizing',
+      stage: '音频归一化（16kHz / 单声道）',
+      progress: 2,
+    });
+    const asset = this.services.getAsset(job.assetId, 'audio');
+    const normalized = await this.services.normalizeAudio(
+      path.join(UPLOADS, asset.filename),
+      job.id,
+      signal,
+    );
+    if (job.settings.speechStartSec * 1000 >= normalized.durationMs)
+      throw new Error('语音起点不能超出音频时长');
+    const asrPath = await this.services.trimForAsr(
+      normalized.path,
+      job.id,
+      job.settings.speechStartSec,
+      signal,
+    );
+    const req = {
+      audioPath: asrPath,
+      durationMs: normalized.durationMs,
+      speechStartSec: job.settings.speechStartSec,
+      language: job.settings.language,
+      modelId: job.settings.modelId,
+      backend: job.settings.backend,
+      signal,
+      onProgress: (p: number) => this.update(job, { progress: Math.round(5 + p * 30) }),
+    };
+    let selection = await this.services.selectAdapter(req);
+    signal.throwIfAborted();
+    const transcriptionStart = Date.now();
+    this.update(job, {
+      status: 'transcribing',
+      stage: '离线语音转录（首次会安装 CPU 引擎）',
+      progress: 5,
+      backendUsed: selection.adapter.id,
+      modelUsed: selection.modelId,
+      notice: selection.notice,
+    });
+    let captions: Caption[];
+    try {
+      if (selection.adapter.id === 'faster-whisper') {
+        // 等待 GPU 令牌是纯排队：先归还计算槽，让其它任务的 CPU 阶段先跑。
+        this.update(job, { stage: '等待 GPU 转录空闲' });
+        this.releaseStageSlot(slot);
+        let unlock: (() => void) | undefined;
+        try {
+          unlock = await gpuGate.lock(signal);
+          await this.reacquireStageSlot(job, signal, slot);
+          this.update(job, { stage: '离线语音转录（GPU 批处理）' });
+          captions = await selection.adapter.transcribe({ ...req, modelId: selection.modelId });
+        } finally {
+          unlock?.();
+        }
+      } else
+        captions = await selection.adapter.transcribe({ ...req, modelId: selection.modelId });
+    } catch (e) {
+      if (
+        signal.aborted ||
+        job.settings.backend !== 'auto' ||
+        selection.adapter.id !== 'faster-whisper'
+      )
+        throw e;
+      const cpuModel = getModel(getModel(job.settings.modelId).cpuModelId);
+      if (!(await isModelInstalled(cpuModel)))
+        throw new Error('GPU 失败且回退 CPU 模型未安装：' + String(e));
+      selection = { adapter: cpuAdapter, modelId: cpuModel.id };
+      this.update(job, {
+        backendUsed: 'whisper-cpp',
+        modelUsed: cpuModel.id,
+        notice: 'GPU 转录失败，已回退 CPU：' + String(e),
+      });
+      captions = await cpuAdapter.transcribe({ ...req, modelId: cpuModel.id });
+    }
+    // Model timing takes priority: no character-proportional splitting for new jobs.
+    const lines = preserveAsrCaptions(captions, normalized.durationMs);
+    signal.throwIfAborted();
+    const props = videoPropsSchema.parse({
+      ...job.settings,
+      audioSrc: API_ORIGIN + '/media/' + job.id + '.wav',
+      durationMs: normalized.durationMs,
+      title: job.title,
+      lines,
+    });
+    const srt = job.stem + '.srt';
+    await this.services.writeFile(path.join(OUT, srt), toSrt(lines), 'utf8');
+    this.update(job, {
+      props,
+      srt: '/outputs/' + encodeURIComponent(srt),
+      progress: 40,
+      transcriptionMs: Date.now() - transcriptionStart,
+      sourceCaptions: captions.map((c) => ({ ...c })),
+      transcriptionConfig: getTranscriptionConfig(job.settings),
+    });
+    return lines.length > 0;
+  }
+  /** 渲染是纯 CPU 阶段，独占一个计算槽直到 renderVideo 返回。 */
+  private async renderStage(job: Job, signal: AbortSignal) {
     signal.throwIfAborted();
     const props = job.props!;
     await this.services.writeFile(path.join(OUT, job.stem + '.srt'), toSrt(props.lines), 'utf8');
@@ -707,36 +879,7 @@ export class BatchQueue extends EventEmitter {
       onProgress: (p) => this.update(job, { progress: Math.round(42 + p * 57) }),
     });
     signal.throwIfAborted();
-    // 渲染完成后才读取开关：渲染期间通过任务行「需翻译」的临时修改在这里生效。
-    const translate = job.settings.translateAfterRender;
-    this.update(job, {
-      status: translate ? 'translating' : 'done',
-      stage: translate
-        ? `正在生成${translationLanguageLabel(job.settings.translateLanguage)}译文字幕`
-        : '已完成',
-      progress: translate ? 99 : 100,
-      output: '/outputs/' + encodeURIComponent(job.stem + '.mp4'),
-      outputStale: false,
-      renderMs: Date.now() - renderStart,
-      finishedAt: new Date().toISOString(),
-    });
-    if (!translate) return;
-    try {
-      await this.runScheduledTranslation(job, signal);
-      signal.throwIfAborted();
-    } catch (e) {
-      if (signal.aborted) throw e;
-      // 成片已经完成：翻译失败只记录提示，不把任务打回失败态。
-      this.update(job, {
-        notice: '渲染已完成，自动翻译失败：' + (e instanceof Error ? e.message : String(e)),
-      });
-    }
-    this.update(job, {
-      status: 'done',
-      stage: '已完成',
-      progress: 100,
-      finishedAt: new Date().toISOString(),
-    });
+    return Date.now() - renderStart;
   }
 }
 export const batchQueue = new BatchQueue();

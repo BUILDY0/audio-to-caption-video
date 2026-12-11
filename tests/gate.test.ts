@@ -24,6 +24,22 @@ describe('GPU 转录串行锁', () => {
     ).rejects.toThrow();
     expect(await gate.run(async () => 42)).toBe(42);
   });
+  it('lock() 可只申请令牌，等待中取消不阻塞队列', async () => {
+    const gate = new SerialGate();
+    const releaseFirst = await gate.lock();
+    const controller = new AbortController();
+    const cancelled = gate.lock(controller.signal);
+    controller.abort();
+    await expect(cancelled).rejects.toBeDefined();
+    let ran = false;
+    const next = gate.run(async () => {
+      ran = true;
+      return 42;
+    });
+    expect(ran).toBe(false);
+    releaseFirst();
+    expect(await next).toBe(42);
+  });
   it('等待中的取消不会阻塞队列', async () => {
     const gate = new SerialGate();
     const controller = new AbortController();

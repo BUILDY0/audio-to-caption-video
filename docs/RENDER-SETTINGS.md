@@ -51,7 +51,7 @@ EncodingOptions（7 项）+ 服务端注入项 ─→ 满足 RenderMediaOptions 
 | `jpegQuality` | 同上 | `number` | `int().min(0).max(100)` | `80` | range：`50–100`，步长 5 | `jpegQuality` | **界面是常用子集**；契约 `0–100` |
 | `pixelFormat` | 同上 | 6 值字符串联合 | `z.enum` 6 值 | `'yuv420p'` | 「高级编码设置」内 select 6 项 | `pixelFormat` | `validPixelFormats` 8 项中排除 `yuva420p`（仅 vp8/vp9）与 `yuva444p10le`（需 PNG 中间帧），其余 6 项全开放 |
 | `renderConcurrency` | `formSchema.extend` | `number` | `int().min(1).max(8)` | `defaultRenderConcurrency(browserCores)`，即 `round(min(8, max(1, cores/2)))`，`cores = navigator.hardwareConcurrency \|\| 4` | select：`1–8` | `concurrency` | 一致；未在 `renderVideo()` 传 `concurrency` 时才用服务端 `availableParallelism()` 兜底 |
-| `jobConcurrency` | `formSchema.extend` | `number` | `int().min(1).max(2)` | `1` | select：`1–2` | 不进入 `renderMedia()`，由 `BatchQueue.pump()` 使用 | 一致；队列硬上限 2，GPU 转录仍由 `gpuGate` 串行 |
+| `jobConcurrency` | `formSchema.extend` | `number` | `int().min(1).max(2)` | `1` | select：`1–2` | 不进入 `renderMedia()`，由 `BatchQueue.pump()` 使用 | 一致；队列硬上限 2，约束的是阶段级计算槽（转录 / 渲染），GPU 转录仍由 `gpuGate` 串行；等待 GPU 令牌与在线翻译不占槽 |
 
 ### 2.3 影响出片但不在此选项卡的字段
 
@@ -127,6 +127,7 @@ EncodingOptions（7 项）+ 服务端注入项 ─→ 满足 RenderMediaOptions 
 | --- | --- | --- |
 | 默认出片 | H.264 / CRF 18 / faster / AAC 自动 / 抓帧 80 / yuv420p / 并发 1 | 兼容性最好，速度与体积均衡 |
 | 批量草稿、快速验证 | H.264 / CRF 26 / veryfast / AAC 128k / 抓帧 60 / yuv420p / 任务并发 2、渲染线程 2–4 | 明显更快、更小；并发与线程不要同时拉满，避免抢核 |
+| GPU 批量出片 | 转录后端 GPU + 任务并发 2 + 新批次取消勾选「转录后先校对」；渲染线程按 `任务并发 × 渲染线程 ≤ 可用核数` 取（32 核可保持 8，8–16 核才考虑 2–4） | 让 GPU 转录与 CPU 渲染错峰重叠。`concurrency` 是 Remotion 并行抓帧的 Chromium 页面数，上限 8；判据是实测两个并行渲染各自的 `renderMs` 是否明显长于单跑，不明显就别降渲染线程，明显变长再逐级下调 |
 | 社交平台小体积 | H.265 / CRF 28 / AAC 128k / 抓帧 80 / yuv420p | 体积最小，但编码变慢且需确认目标平台支持 HEVC |
 | 高质量归档 | H.264 / CRF 16 / slow / AAC 256k / 抓帧 95 / yuv420p | 画质优先，渲染耗时和体积都更大 |
 | 字幕边缘锐利 | H.264 / CRF 18 / faster / 抓帧 95 / yuv444p | 彩色文字更清晰；先用短音频验证播放器兼容性 |

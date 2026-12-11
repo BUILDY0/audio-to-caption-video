@@ -1,7 +1,11 @@
 // A GPU can transcribe one audio at a time; render concurrency remains independent.
 export class SerialGate {
   private tail = Promise.resolve();
-  async run<T>(task: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+  /**
+   * Acquires the token without running the task, so the caller can wait for the GPU
+   * without holding a queue compute slot. The returned release() must be called once.
+   */
+  async lock(signal?: AbortSignal): Promise<() => void> {
     let release!: () => void;
     const current = new Promise<void>((resolve) => {
       release = resolve;
@@ -21,9 +25,21 @@ export class SerialGate {
         ]);
         signal.throwIfAborted();
       } else await previous;
-      return await task();
+      return release;
+    } catch (e) {
+      // The chain node exists even when waiting was cancelled: resolve it so
+      // queued tasks are not blocked forever.
+      release();
+      throw e;
     } finally {
       if (onAbort) signal?.removeEventListener('abort', onAbort);
+    }
+  }
+  async run<T>(task: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+    const release = await this.lock(signal);
+    try {
+      return await task();
+    } finally {
       release();
     }
   }
