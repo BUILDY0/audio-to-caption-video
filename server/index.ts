@@ -33,8 +33,8 @@ const presetAssetSchema = z.object({
   keep: z.array(z.string().max(500)).max(1000).default([]),
   replace: z.array(z.string().max(500)).max(1000).default([]),
 });
-// ids are the play order: the first selected video plays first.
-const mergeIds = z.array(z.string().min(1).max(100)).min(2).max(10);
+// ids are the play order: the first selected video plays first; no batch size limit.
+const mergeIds = z.array(z.string().min(1).max(100)).min(2);
 const translateOption = z.object({
   targetLanguage: z.string().max(20),
   backend: z.enum(translationBackendIds).default('deepl'),
@@ -43,7 +43,7 @@ const translateOption = z.object({
 const captionOptions = z.object({ translate: translateOption.optional() });
 const mergeSchema = z.object({ ids: mergeIds, captions: captionOptions.optional() });
 const mergeGroupsSchema = z.object({
-  groups: z.array(mergeIds).min(1).max(50),
+  groups: z.array(mergeIds).min(1),
   captions: captionOptions.optional(),
 });
 const jobActionSchema = z.object({
@@ -61,7 +61,7 @@ const captionMergeSchema = z.object({
   mergeId: z.string().max(100).optional(),
 });
 const captionMergeGroupsSchema = z.object({
-  groups: z.array(mergeIds).min(1).max(50),
+  groups: z.array(mergeIds).min(1),
   translate: translateOption.optional(),
 });
 export async function buildApp() {
@@ -203,6 +203,8 @@ export async function buildApp() {
   app.post('/api/merges/:id/delete', async (req) =>
     mergeManager.remove((req.params as { id: string }).id),
   );
+  // 分类一键删除：三个入口各自只删除对应类别的产物与记录。
+  app.post('/api/merges/delete-all', async () => mergeManager.removeAll());
   // 分组合并：每组按给定顺序创建一条合并记录，单组失败不影响其余分组。
   app.post('/api/merges/groups', async (req) => {
     const { groups, captions } = mergeGroupsSchema.parse(req.body);
@@ -313,6 +315,10 @@ export async function buildApp() {
   });
   app.post('/api/caption-merges/:id/delete', async (req) =>
     captionMergeManager.remove((req.params as { id: string }).id),
+  );
+  app.post('/api/caption-merges/delete-all', async () => captionMergeManager.removeAll());
+  app.post('/api/caption-merges/delete-translations', async () =>
+    captionMergeManager.removeTranslations(),
   );
   app.post('/api/batch', async (req) => ({ jobs: batchQueue.submit(batchSchema.parse(req.body)) }));
   app.post('/api/transcribe', async (req) => {

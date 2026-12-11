@@ -19,6 +19,8 @@ export type Model = {
 export type Backend = { cpu: boolean; gpu: boolean; reason: string; cpuEngineInstalled: boolean };
 export type SettingsTab = 'video' | 'asr' | 'render' | 'translation';
 export type JobFilter = 'all' | 'active' | 'review' | 'done' | 'error';
+/** batch bar 的批量场景；默认停在任务调度。 */
+export type BatchScene = 'schedule' | 'translate' | 'merge' | 'captions';
 export const jobLabels: Record<Job['status'], string> = {
   pending: '排队中',
   normalizing: '处理音频',
@@ -65,6 +67,25 @@ export function matchesJobFilter(job: Job, filter: JobFilter) {
   if (filter === 'review') return ['ready', 'awaiting-review'].includes(job.status);
   if (filter === 'done') return job.status === 'done';
   return ['error', 'cancelled'].includes(job.status);
+}
+/** 批量场景的行内 checkbox 可用性：合并成片要有视频，翻译 / 合并字幕要有字幕。 */
+export function isJobSelectable(job: Job, scene: BatchScene) {
+  if (scene === 'merge') return Boolean(job.output);
+  if (scene === 'translate' || scene === 'captions') return Boolean(job.props?.lines.length);
+  return true;
+}
+/**
+ * 全选 / 取消全选当前列表里的所有可选项：列表外的已选项保持不变，
+ * 合并场景的有序选择按列表顺序追加，不会打乱既有序号。
+ */
+export function toggleSceneSelection(scene: BatchScene, selection: string[], jobs: Job[]) {
+  const ids = jobs.filter((job) => isJobSelectable(job, scene)).map((job) => job.id);
+  const selected = new Set(selection);
+  if (ids.length && ids.every((id) => selected.has(id))) {
+    const visible = new Set(ids);
+    return selection.filter((id) => !visible.has(id));
+  }
+  return [...selection, ...ids.filter((id) => !selected.has(id))];
 }
 export const localUrl = (url: string) => url.replace('http://127.0.0.1:3001', '');
 export function formatDuration(ms?: number) {

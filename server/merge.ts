@@ -158,8 +158,7 @@ export class MergeManager extends EventEmitter {
             MERGE_NAME.test(record.name) &&
             record.output === '/outputs/' + encodeURIComponent(record.name) &&
             Array.isArray(record.sources),
-        )
-        .slice(0, 100);
+        );
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
     }
@@ -195,7 +194,6 @@ export class MergeManager extends EventEmitter {
   async create(ids: string[], jobs: Job[], onRatio?: (ratio: number) => void) {
     if (this.busy) throw new Error('已有合并正在进行，请稍候');
     if (ids.length < 2) throw new Error('至少选择两个视频');
-    if (ids.length > 10) throw new Error('一次最多合并 10 个视频');
     if (new Set(ids).size !== ids.length) throw new Error('不能重复选择同一个视频');
     this.busy = true;
     const listFile = path.join(CACHE, 'merge-' + randomUUID() + '.txt');
@@ -292,6 +290,20 @@ export class MergeManager extends EventEmitter {
     this.records.splice(index, 1);
     this.emitChange();
     return { ok: true };
+  }
+  /** 一键删除全部合成视频：只删记录引用的 MP4，不动任务、原始成片与字幕。 */
+  async removeAll() {
+    for (const record of this.records)
+      if (!MERGE_NAME.test(record.name) || outputFilename(record.output) !== record.name)
+        throw new Error('合并记录无效');
+    for (const record of this.records)
+      await this.services.rm(path.join(OUT, record.name), { force: true });
+    const deleted = this.records.length;
+    if (deleted) {
+      this.records = [];
+      this.emitChange();
+    }
+    return { deleted };
   }
 }
 export const mergeManager = new MergeManager();

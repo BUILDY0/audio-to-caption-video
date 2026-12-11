@@ -185,4 +185,40 @@ describe('视频合并顺序与参数', () => {
     expect(h.manager.merges).toHaveLength(0);
     expect(h.removed).toContain(path.join(OUT, record.name));
   });
+  it('一次合并的视频数量不设上限', async () => {
+    const ids = Array.from({ length: 11 }, (_, index) => 'j' + index);
+    const manyJobs = ids.map((id) => job(id, '/outputs/' + id + '.mp4'));
+    const signatures = Object.fromEntries(ids.map((id) => [id + '.mp4', probe('10')]));
+    const h = harness(signatures);
+    const record = await h.manager.create(ids, manyJobs);
+    expect(record.sources).toHaveLength(11);
+    expect(record.durationMs).toBe(110000);
+    expect(h.list().trim().split('\n')).toHaveLength(11);
+  });
+  it('一键删除全部合成视频只删记录引用的成片', async () => {
+    const h = harness({ 'a.mp4': probe('10'), 'b.mp4': probe('10') });
+    const first = await h.manager.create(['a', 'b'], jobs);
+    const second = await h.manager.create(['b', 'a'], jobs);
+    expect(await h.manager.removeAll()).toEqual({ deleted: 2 });
+    expect(h.manager.merges).toEqual([]);
+    expect(h.removed).toContain(path.join(OUT, first.name));
+    expect(h.removed).toContain(path.join(OUT, second.name));
+    expect(h.removed).not.toContain(path.join(OUT, 'a.mp4'));
+    expect(await h.manager.removeAll()).toEqual({ deleted: 0 });
+  });
+  it('合并记录加载不限制 100 条', async () => {
+    const name = 'a-merge-20261209-172342.mp4';
+    const records = Array.from({ length: 105 }, (_, index) => ({
+      id: 'r' + index,
+      name,
+      output: '/outputs/' + encodeURIComponent(name),
+      sources: [],
+      createdAt: '',
+    }));
+    const manager = new MergeManager({
+      readFile: (async () => JSON.stringify(records)) as unknown as typeof readFileType,
+    });
+    await manager.load();
+    expect(manager.merges).toHaveLength(105);
+  });
 });

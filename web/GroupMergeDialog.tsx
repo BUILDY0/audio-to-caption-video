@@ -90,7 +90,6 @@ export function GroupMergeDialog({
     [videos, pattern, tokenText],
   );
   const regexActive = Boolean(pattern.trim()) && !plan.error;
-  const blocked = plan.oversized > 0;
   async function copyNames() {
     const text = pool.map((item) => item.video.name).join('\n');
     let ok = false;
@@ -203,11 +202,9 @@ export function GroupMergeDialog({
               ))}
             </ol>
           </div>
-          {(plan.error || error || blocked) && (
+          {(plan.error || error) && (
             <div className="inline-error" role="alert">
-              {plan.error ||
-                error ||
-                `有 ${plan.oversized} 个分组超过单次合并上限 10 个${label}，请调整正则或选中范围。`}
+              {plan.error || error}
             </div>
           )}
           <div className="group-merge-table-wrap">
@@ -261,7 +258,7 @@ export function GroupMergeDialog({
           <div className="dialog-footer-actions">
             <button
               className="button primary"
-              disabled={busy || !plan.groups.length || blocked}
+              disabled={busy || !plan.groups.length}
               onClick={() => onSubmit(plan.groups.map((group) => group.videos.map((v) => v.id)))}
             >
               {busy ? '处理中…' : '确定'}

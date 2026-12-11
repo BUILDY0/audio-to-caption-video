@@ -15,7 +15,6 @@ export type GroupPlan = {
   groups: MergeGroup[];
   discarded: number;
   singles: number;
-  oversized: number;
   error: string;
 };
 /** 当前资源池的一行：文件名 + 当前正则/token 的实时匹配结果，方便边对照边写正则。 */
@@ -114,7 +113,7 @@ export function planGroupMerges(
   time = mergeTimestamp(),
   productName: (stem: string, time: string) => string = mergeProductName,
 ): GroupPlan {
-  const empty: GroupPlan = { groups: [], discarded: 0, singles: 0, oversized: 0, error: '' };
+  const empty: GroupPlan = { groups: [], discarded: 0, singles: 0, error: '' };
   if (!pattern.trim()) return { ...empty, error: '请填写分组依据正则。' };
   let regex: RegExp;
   try {
@@ -134,17 +133,15 @@ export function planGroupMerges(
     byKey.set(key, [...(byKey.get(key) ?? []), video]);
   }
   const groups: MergeGroup[] = [];
-  let singles = 0,
-    oversized = 0;
+  let singles = 0;
   for (const [key, list] of byKey) {
-    // 单个视频无法合并，与服务端 2–10 个的限制保持一致。
+    // 单个视频无法合并，与服务端至少两个的限制保持一致；组内数量不设上限。
     if (list.length < 2) {
       singles++;
       continue;
     }
-    if (list.length > 10) oversized++;
     const sorted = sortByTokens(list, tokens, (video) => video.name);
     groups.push({ key, name: productName(sorted[0].stem, time), videos: sorted });
   }
-  return { groups, discarded, singles, oversized, error: '' };
+  return { groups, discarded, singles, error: '' };
 }

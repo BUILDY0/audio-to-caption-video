@@ -100,15 +100,16 @@ describe('分组合并计划', () => {
     expect(single.singles).toBe(1);
     expect(single.groups).toHaveLength(1);
   });
-  it('标记超过单次合并上限的分组', () => {
-    const many = Array.from({ length: 11 }, (_, index) => ({
+  it('分组内数量不设上限，超过十个也照样成组', () => {
+    const many = Array.from({ length: 25 }, (_, index) => ({
       id: String(index),
       name: `Lesson1-part${index}.mp4`,
       stem: `L1-part${index}`,
     }));
     const plan = planGroupMerges(many, 'Lesson(\\d+)', '', time);
-    expect(plan.oversized).toBe(1);
-    expect(plan.groups[0].videos).toHaveLength(11);
+    expect(plan.error).toBe('');
+    expect(plan.groups).toHaveLength(1);
+    expect(plan.groups[0].videos).toHaveLength(25);
   });
   it('字幕分组沿用同一套分组与排序，只替换产物名规则', () => {
     const plan = planGroupMerges(videos, 'Lesson(\\d+)', 'recap, intro', time, captionMergeProductName);

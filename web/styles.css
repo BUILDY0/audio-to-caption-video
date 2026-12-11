@@ -675,6 +675,15 @@ textarea {
 .batch-bar .muted {
   color: var(--muted);
 }
+.batch-bar-select-all {
+  display: flex;
+  align-items: center;
+  margin-right: -6px;
+  cursor: pointer;
+}
+.batch-bar-select-all input {
+  cursor: inherit;
+}
 .batch-bar-title {
   font-size: 12px;
   font-weight: 600;
@@ -713,6 +722,15 @@ textarea {
 }
 .batch-bar-options .batch-bar-scene {
   font-weight: 400;
+}
+.merge-results-cleanup {
+  flex: none;
+  color: #a03d37;
+  border-color: #e6c4c0;
+}
+.merge-results-cleanup:hover:not(:disabled) {
+  background: #fff3f1;
+  border-color: #d9a9a3;
 }
 .merge-result-sources {
   font-size: 10px;

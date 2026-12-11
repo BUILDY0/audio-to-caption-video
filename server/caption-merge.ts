@@ -145,8 +145,7 @@ export class CaptionMergeManager extends EventEmitter {
             CAPTION_MERGE_NAME.test(record.name) &&
             record.output === '/outputs/' + encodeURIComponent(record.name) &&
             Array.isArray(record.sources),
-        )
-        .slice(0, 100);
+        );
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
     }
@@ -215,7 +214,6 @@ export class CaptionMergeManager extends EventEmitter {
   ): Promise<Result> {
     if (this.busy) throw new Error('已有合并字幕正在进行，请稍候');
     if (ids.length < 2) throw new Error('至少选择两个字幕');
-    if (ids.length > 10) throw new Error('一次最多合并 10 个字幕');
     if (new Set(ids).size !== ids.length) throw new Error('不能重复选择同一个字幕');
     if (translation && !isTranslationLanguage(translation.targetLanguage))
       throw new Error('不支持的目标语言：' + translation.targetLanguage);
@@ -384,6 +382,46 @@ export class CaptionMergeManager extends EventEmitter {
     this.records.splice(index, 1);
     this.emitChange();
     return { ok: true };
+  }
+  /** 一键删除全部合成字幕：主字幕与关联译文随记录一起删除，成片与任务不受影响。 */
+  async removeAll() {
+    for (const record of this.records) {
+      if (
+        !CAPTION_MERGE_NAME.test(record.name) ||
+        captionMergeFilename(record.output) !== record.name
+      )
+        throw new Error('合并字幕记录无效');
+      if (record.translation && captionMergeFilename(record.translation.url) === record.name)
+        throw new Error('译文字幕地址无效');
+    }
+    for (const record of this.records) {
+      await this.services.rm(path.join(OUT, record.name), { force: true });
+      if (record.translation)
+        await this.services.rm(path.join(OUT, captionMergeFilename(record.translation.url)), {
+          force: true,
+        });
+    }
+    const deleted = this.records.length;
+    if (deleted) {
+      this.records = [];
+      this.emitChange();
+    }
+    return { deleted };
+  }
+  /** 一键删除全部翻译合成字幕：只清译文文件与记录上的关联，保留合成字幕本身。 */
+  async removeTranslations() {
+    const translated = this.records.filter((record) => record.translation);
+    for (const record of translated)
+      if (captionMergeFilename(record.translation!.url) === record.name)
+        throw new Error('译文字幕地址无效');
+    for (const record of translated) {
+      await this.services.rm(path.join(OUT, captionMergeFilename(record.translation!.url)), {
+        force: true,
+      });
+      delete record.translation;
+    }
+    if (translated.length) this.emitChange();
+    return { deleted: translated.length };
   }
 }
 export const captionMergeManager = new CaptionMergeManager();

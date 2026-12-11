@@ -249,6 +249,41 @@ describe('任务清理与依赖文件', () => {
   });
 });
 
+describe('合成产物的批量限制与分类删除', () => {
+  it('合并视频 / 字幕不限制单次数量、分组数与记录条数', () => {
+    const server = readFileSync(path.join(ROOT, 'server/index.ts'), 'utf8');
+    const merge = readFileSync(path.join(ROOT, 'server/merge.ts'), 'utf8');
+    const captions = readFileSync(path.join(ROOT, 'server/caption-merge.ts'), 'utf8');
+    const app = readFileSync(path.join(ROOT, 'web/App.tsx'), 'utf8');
+    expect(server).toContain('const mergeIds = z.array(z.string().min(1).max(100)).min(2);');
+    expect(server).not.toContain('groups: z.array(mergeIds).min(1).max(50)');
+    expect(merge).not.toContain('一次最多合并 10 个视频');
+    expect(captions).not.toContain('一次最多合并 10 个字幕');
+    expect(merge).not.toContain('.slice(0, 100)');
+    expect(captions).not.toContain('.slice(0, 100)');
+    expect(app).not.toContain('slice(0, 10)');
+  });
+  it('三个一键删除入口分别对应自己的端点与处理方法', () => {
+    const server = readFileSync(path.join(ROOT, 'server/index.ts'), 'utf8');
+    const merge = readFileSync(path.join(ROOT, 'server/merge.ts'), 'utf8');
+    const captions = readFileSync(path.join(ROOT, 'server/caption-merge.ts'), 'utf8');
+    const app = readFileSync(path.join(ROOT, 'web/App.tsx'), 'utf8');
+    expect(server).toContain("app.post('/api/merges/delete-all'");
+    expect(server).toContain("app.post('/api/caption-merges/delete-all'");
+    expect(server).toContain("app.post('/api/caption-merges/delete-translations'");
+    expect(merge).toContain('async removeAll()');
+    expect(captions).toContain('async removeTranslations()');
+    expect(app).not.toContain('product-cleanup-bar');
+    expect(app).toContain('merges.length > 0 && (');
+    expect(app).toContain('captionMerges.length > 0 && (');
+    expect(app).toContain('translatedMerges.length > 0 && (');
+    expect(app).toContain('一键删除合成视频');
+    expect(app).toContain('一键删除合成字幕');
+    expect(app).toContain('一键删除翻译合成字幕');
+    expect(app).toContain('aria-label="全选当前列表可选任务"');
+  });
+});
+
 describe('任务数量上限', () => {
   it('提交、上传与批量操作的任务数不再受 100 条限制', () => {
     const server = readFileSync(path.join(ROOT, 'server/index.ts'), 'utf8');

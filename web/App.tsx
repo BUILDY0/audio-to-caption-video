@@ -41,6 +41,8 @@ import {
   canSetTranslation,
   translationPreviewUrl,
   matchesJobFilter,
+  isJobSelectable,
+  toggleSceneSelection,
   draftSignature,
   hasAsrChanges,
   hasUnsavedAsrRestore,
@@ -63,13 +65,14 @@ import {
   type Backend,
   type SettingsTab,
   type JobFilter,
+  type BatchScene,
 } from './ui-state';
+/** 一键删除的产物类别；每类只删除自己的产物与记录。 */
+type ProductKind = 'video' | 'captions' | 'translations';
 type PendingAsset = Asset & { title: string };
 type Editor = { jobId: string; settings: FormSettings; lines: Caption[]; baseline: string };
 type CaptionDraft = { jobId: string; lines: Caption[] };
 type Notice = { text: string; error: boolean };
-/** batch bar 的批量场景；默认停在任务调度。 */
-type BatchScene = 'schedule' | 'translate' | 'merge' | 'captions';
 type JobActionResult = { changed: number; errors: { id: string; error: string }[] };
 type TranslateBatchResult = {
   results: { id: string }[];
@@ -98,8 +101,6 @@ export function App() {
     [merges, setMerges] = useState<MergeRecord[]>([]),
     [captionMerges, setCaptionMerges] = useState<CaptionMergeRecord[]>([]),
     [operations, setOperations] = useState<Operation[]>([]),
-    [captionSelection, setCaptionSelection] = useState<string[]>([]),
-    [mergeSelection, setMergeSelection] = useState<string[]>([]),
     [models, setModels] = useState<Model[]>([]),
     [backend, setBackend] = useState<Backend>();
   const [editor, setEditor] = useState<Editor | null>(null),
@@ -108,7 +109,11 @@ export function App() {
     [filter, setFilter] = useState<JobFilter>('all'),
     [search, setSearch] = useState('');
   const [batchScene, setBatchScene] = useState<BatchScene>('schedule'),
-    [batchSelection, setBatchSelection] = useState<string[]>([]),
+    // 每个批量场景各用一份独立选中列表：切换场景不会带走或覆盖别处的勾选。
+    [scheduleSelection, setScheduleSelection] = useState<string[]>([]),
+    [translateSelection, setTranslateSelection] = useState<string[]>([]),
+    [mergeSelection, setMergeSelection] = useState<string[]>([]),
+    [captionSelection, setCaptionSelection] = useState<string[]>([]),
     [batchTranslateOpen, setBatchTranslateOpen] = useState(false),
     [groupMergeOpen, setGroupMergeOpen] = useState(false),
     [captionGroupMergeOpen, setCaptionGroupMergeOpen] = useState(false),
@@ -272,10 +277,17 @@ export function App() {
   }, [dirty, captionDraft]);
   useEffect(() => {
     const valid = new Set(jobs.map((job) => job.id));
-    setBatchSelection((old) => {
-      const next = old.filter((id) => valid.has(id));
-      return next.length === old.length ? old : next;
-    });
+    // 任务被删除后四份独立选中列表都要剔除失效 id，避免「清空选择」计数虚高。
+    for (const setSelection of [
+      setScheduleSelection,
+      setTranslateSelection,
+      setMergeSelection,
+      setCaptionSelection,
+    ])
+      setSelection((old) => {
+        const next = old.filter((id) => valid.has(id));
+        return next.length === old.length ? old : next;
+      });
   }, [jobs]);
   const previewProps = useMemo(() => {
     const source = selected?.props ?? demoProps;
@@ -409,7 +421,12 @@ export function App() {
       setBusy(null);
     }
   }
-  async function saveTask(render = false, retranscribe = false, captionOverride?: Caption[]) {
+  async function saveTask(
+    render = false,
+    retranscribe = false,
+    captionOverride?: Caption[],
+    closeCaptionDialog = false,
+  ) {
     if (!editor || !editing || lock) return;
     if (
       retranscribe &&
@@ -441,9 +458,11 @@ export function App() {
           lines,
           baseline: draftSignature(settings, lines),
         });
-        if (captionForm) setCaptionForm(lines.map((line) => ({ ...line })));
+        if (captionForm && !closeCaptionDialog)
+          setCaptionForm(lines.map((line) => ({ ...line })));
       }
       setCaptionDraft(null);
+      if (closeCaptionDialog) setCaptionForm(null);
       inform(
         render
           ? retranscribe
@@ -482,7 +501,7 @@ export function App() {
   }
   async function translateSelectedJobs() {
     if (lock) return;
-    const ids = selectedBatchJobs
+    const ids = selectedTranslateJobs
       .filter((job) => job.props?.lines.length)
       .map((job) => job.id);
     if (!ids.length) {
@@ -517,7 +536,7 @@ export function App() {
   }
   async function batchJobAction(action: 'cancel' | 'start' | 'delete', all: boolean) {
     if (lock) return;
-    const ids = all ? undefined : batchSelection;
+    const ids = all ? undefined : scheduleSelection;
     if (!all && !ids?.length) {
       inform('请先选中任务。', true);
       return;
@@ -543,8 +562,14 @@ export function App() {
           setCaptionDraft(null);
         }
         if (selectedId && removed.has(selectedId)) setSelectedId(undefined);
-        setBatchSelection([]);
-        setMergeSelection([]);
+        // 只剔除已删除任务，其它场景的选中项照旧保留。
+        for (const setSelection of [
+          setScheduleSelection,
+          setTranslateSelection,
+          setMergeSelection,
+          setCaptionSelection,
+        ])
+          setSelection((old) => old.filter((id) => !removed.has(id)));
       }
       const labels = { cancel: '已取消', start: '已开始', delete: '已删除' };
       inform(
@@ -707,13 +732,18 @@ export function App() {
       setBusy(null);
     }
   }
-  function toggleMerge(id: string) {
-    setMergeSelection((old) =>
-      old.includes(id) ? old.filter((item) => item !== id) : [...old, id].slice(0, 10),
-    );
+  /** 场景与选中列表一一对应：行内 checkbox、结果条移除与全选框共用这一个映射。 */
+  function sceneSelectionSetter() {
+    return batchScene === 'schedule'
+      ? setScheduleSelection
+      : batchScene === 'translate'
+        ? setTranslateSelection
+        : batchScene === 'merge'
+          ? setMergeSelection
+          : setCaptionSelection;
   }
-  function toggleBatch(id: string) {
-    setBatchSelection((old) =>
+  function toggleSceneJob(id: string) {
+    sceneSelectionSetter()((old) =>
       old.includes(id) ? old.filter((item) => item !== id) : [...old, id],
     );
   }
@@ -771,14 +801,11 @@ export function App() {
     }
   }
   function clearSelection() {
-    if (batchScene === 'merge') setMergeSelection([]);
-    else if (batchScene === 'captions') setCaptionSelection([]);
-    else setBatchSelection([]);
+    sceneSelectionSetter()([]);
   }
-  function toggleCaption(id: string) {
-    setCaptionSelection((old) =>
-      old.includes(id) ? old.filter((item) => item !== id) : [...old, id].slice(0, 10),
-    );
+  /** 「批量操作」左侧的全选框：只作用于当前筛选 / 搜索列表里本场景可选项。 */
+  function toggleSelectAll() {
+    sceneSelectionSetter()((old) => toggleSceneSelection(batchScene, old, visibleJobs));
   }
   function moveCaption(index: number, delta: number) {
     const current = captionJobs[index],
@@ -882,6 +909,28 @@ export function App() {
       await api('/api/caption-merges/' + record.id + '/delete', {});
       setCaptionMerges((old) => old.filter((item) => item.id !== record.id));
       inform('已删除合并字幕「' + record.name + '」。');
+    } catch (error) {
+      inform(error instanceof Error ? error.message : String(error), true);
+    } finally {
+      setBusy(null);
+    }
+  }
+  /** 三个产物类别的一键删除：只清该类文件与记录，任务与其它类别保持不动。 */
+  async function deleteAllProducts(kind: ProductKind) {
+    if (lock) return;
+    const config = productCleanup.find((item) => item.kind === kind)!;
+    if (!config.count || !window.confirm(config.confirm)) return;
+    setBusy(config.busy);
+    setNotice(null);
+    try {
+      const result = await api<{ deleted: number }>(config.endpoint, {});
+      if (kind === 'video') setMerges([]);
+      else if (kind === 'captions') setCaptionMerges([]);
+      else
+        setCaptionMerges((old) =>
+          old.map((record) => ({ ...record, translation: undefined })),
+        );
+      inform(`已删除 ${result.deleted} 份${config.label}；任务与其它类别的产物不受影响。`);
     } catch (error) {
       inform(error instanceof Error ? error.message : String(error), true);
     } finally {
@@ -1001,13 +1050,17 @@ export function App() {
     .filter((job): job is Job => Boolean(job?.props?.lines.length));
   const captionOrder = new Map(captionJobs.map((job, index) => [job.id, index + 1]));
   const mergeById = new Map(merges.map((record) => [record.id, record]));
-  const selectionCount =
-    batchScene === 'merge'
-      ? mergeSelection.length
-      : batchScene === 'captions'
-        ? captionSelection.length
-        : batchSelection.length;
-  const selectedBatchJobs = batchSelection
+  // 每个场景只读自己的选中列表，切换场景时互不干扰。
+  const sceneSelection =
+    batchScene === 'schedule'
+      ? scheduleSelection
+      : batchScene === 'translate'
+        ? translateSelection
+        : batchScene === 'merge'
+          ? mergeSelection
+          : captionSelection;
+  const selectionCount = sceneSelection.length;
+  const selectedTranslateJobs = translateSelection
     .map((id) => jobs.find((job) => job.id === id))
     .filter((job): job is Job => Boolean(job));
   const groupVideos: GroupVideo[] = mergeJobs.map((job) => ({
@@ -1034,6 +1087,49 @@ export function App() {
         (!search.trim() ||
           (job.name + ' ' + job.title).toLowerCase().includes(search.trim().toLowerCase())),
     );
+  const selectableVisibleIds = visibleJobs
+    .filter((job) => isJobSelectable(job, batchScene))
+    .map((job) => job.id);
+  const selectAllChecked =
+    selectableVisibleIds.length > 0 &&
+    selectableVisibleIds.every((id) => sceneSelection.includes(id));
+  const selectAllIndeterminate =
+    !selectAllChecked && selectableVisibleIds.some((id) => sceneSelection.includes(id));
+  const translatedMerges = captionMerges.filter((record) => record.translation);
+  const productCleanup: {
+    kind: ProductKind;
+    label: string;
+    endpoint: string;
+    busy: string;
+    count: number;
+    confirm: string;
+  }[] = [
+    {
+      kind: 'video',
+      label: '合成视频',
+      endpoint: '/api/merges/delete-all',
+      busy: 'merge-delete-all',
+      count: merges.length,
+      confirm: `确定一键删除全部 ${merges.length} 个合成视频吗？只删除已合成的成片与记录，任务、原始视频、合成字幕与译文都不受影响。`,
+    },
+    {
+      kind: 'captions',
+      label: '合成字幕',
+      endpoint: '/api/caption-merges/delete-all',
+      busy: 'caption-merge-delete-all',
+      count: captionMerges.length,
+      confirm: `确定一键删除全部 ${captionMerges.length} 份合成字幕吗？关联译文会随记录一并删除；合成视频与任务不受影响。`,
+    },
+    {
+      kind: 'translations',
+      label: '翻译合成字幕',
+      endpoint: '/api/caption-merges/delete-translations',
+      busy: 'caption-merge-translations-delete-all',
+      count: translatedMerges.length,
+      confirm: `确定一键删除全部 ${translatedMerges.length} 份翻译合成字幕吗？只清除译文字幕与其关联，合成字幕、合成视频与任务不受影响。`,
+    },
+  ];
+  const [videoCleanup, captionsCleanup, translationsCleanup] = productCleanup;
   const activeCount = jobs.filter(isRunning).length,
     reviewCount = jobs.filter((job) => matchesJobFilter(job, 'review')).length;
   const taskRunning = Boolean(editing && isRunning(editing));
@@ -1431,6 +1527,25 @@ export function App() {
             </div>
             <div className="batch-bar">
               <div className="batch-bar-head">
+                <label
+                  className="batch-bar-select-all"
+                  title={
+                    selectableVisibleIds.length
+                      ? `全选 / 取消全选当前列表的 ${selectableVisibleIds.length} 个可选任务`
+                      : '当前列表没有可选任务'
+                  }
+                >
+                  <input
+                    type="checkbox"
+                    aria-label="全选当前列表可选任务"
+                    checked={selectAllChecked}
+                    disabled={lock || !selectableVisibleIds.length}
+                    ref={(element) => {
+                      if (element) element.indeterminate = selectAllIndeterminate;
+                    }}
+                    onChange={toggleSelectAll}
+                  />
+                </label>
                 <span className="batch-bar-title">批量操作</span>
                 <select
                   className="batch-bar-scene"
@@ -1471,21 +1586,21 @@ export function App() {
                       </button>
                       <button
                         className="button small"
-                        disabled={lock || !connected || !batchSelection.length}
+                        disabled={lock || !connected || !scheduleSelection.length}
                         onClick={() => void batchJobAction('cancel', false)}
                       >
                         取消选中任务
                       </button>
                       <button
                         className="button small"
-                        disabled={lock || !connected || !batchSelection.length}
+                        disabled={lock || !connected || !scheduleSelection.length}
                         onClick={() => void batchJobAction('start', false)}
                       >
                         开始选中任务
                       </button>
                       <button
                         className="button small danger"
-                        disabled={lock || !connected || !batchSelection.length}
+                        disabled={lock || !connected || !scheduleSelection.length}
                         onClick={() => void batchJobAction('delete', false)}
                       >
                         删除选中任务
@@ -1496,11 +1611,11 @@ export function App() {
                     <button
                       className="button small primary"
                       disabled={
-                        lock || !connected || !selectedBatchJobs.some((j) => j.props?.lines.length)
+                        lock || !connected || !selectedTranslateJobs.some((j) => j.props?.lines.length)
                       }
                       onClick={() => setBatchTranslateOpen(true)}
                     >
-                      批量翻译 {selectedBatchJobs.filter((j) => j.props?.lines.length).length} 个任务
+                      批量翻译 {selectedTranslateJobs.filter((j) => j.props?.lines.length).length} 个任务
                     </button>
                   )}
                   {batchScene === 'merge' && (
@@ -1623,14 +1738,14 @@ export function App() {
                   )}
                 </div>
               )}
-              {batchScene === 'schedule' && batchSelection.length > 0 && (
+              {batchScene === 'schedule' && scheduleSelection.length > 0 && (
                 <div className="batch-selection">
-                  已选中 {batchSelection.length} 个任务，可用「开始选中任务」「取消选中任务」「删除选中任务」批量处理。
+                  已选中 {scheduleSelection.length} 个任务，可用「开始选中任务」「取消选中任务」「删除选中任务」批量处理。
                 </div>
               )}
-              {batchScene === 'translate' && selectedBatchJobs.length > 0 && (
+              {batchScene === 'translate' && selectedTranslateJobs.length > 0 && (
                 <ol className="merge-selection">
-                  {selectedBatchJobs.map((job) => (
+                  {selectedTranslateJobs.map((job) => (
                     <li key={job.id}>
                       <span
                         className="merge-item-name"
@@ -1643,7 +1758,7 @@ export function App() {
                         className="text-button danger"
                         aria-label={'移除 ' + job.name}
                         disabled={lock}
-                        onClick={() => toggleBatch(job.id)}
+                        onClick={() => toggleSceneJob(job.id)}
                       >
                         ×
                       </button>
@@ -1679,7 +1794,7 @@ export function App() {
                         className="text-button danger"
                         aria-label={'移除 ' + job.name}
                         disabled={lock}
-                        onClick={() => toggleMerge(job.id)}
+                        onClick={() => toggleSceneJob(job.id)}
                       >
                         ×
                       </button>
@@ -1715,7 +1830,7 @@ export function App() {
                         className="text-button danger"
                         aria-label={'移除字幕 ' + job.name}
                         disabled={lock}
-                        onClick={() => toggleCaption(job.id)}
+                        onClick={() => toggleSceneJob(job.id)}
                       >
                         ×
                       </button>
@@ -1726,6 +1841,16 @@ export function App() {
               {merges.length > 0 && (
                 <div className="merge-results">
                   <span className="merge-results-label">合并成片</span>
+                  <button
+                    className="button small danger merge-results-cleanup"
+                    disabled={lock || !connected}
+                    title={`只删除全部 ${videoCleanup.count} 个合成视频，任务与其它类别产物不受影响`}
+                    onClick={() => void deleteAllProducts('video')}
+                  >
+                    {busy === videoCleanup.busy
+                      ? '删除中…'
+                      : `一键删除合成视频 · ${videoCleanup.count}`}
+                  </button>
                   {merges.slice(0, 6).map((record) => (
                     <div className="merge-result" key={record.id}>
                       <a
@@ -1791,6 +1916,16 @@ export function App() {
               {captionMerges.length > 0 && (
                 <div className="merge-results">
                   <span className="merge-results-label">合并字幕</span>
+                  <button
+                    className="button small danger merge-results-cleanup"
+                    disabled={lock || !connected}
+                    title={`只删除全部 ${captionsCleanup.count} 份合成字幕（含关联译文），任务与合成视频不受影响`}
+                    onClick={() => void deleteAllProducts('captions')}
+                  >
+                    {busy === captionsCleanup.busy
+                      ? '删除中…'
+                      : `一键删除合成字幕 · ${captionsCleanup.count}`}
+                  </button>
                   {captionMerges.slice(0, 6).map((record) => {
                     const video = record.mergeId ? mergeById.get(record.mergeId) : undefined;
                     return (
@@ -1881,6 +2016,42 @@ export function App() {
                   )}
                 </div>
               )}
+              {translatedMerges.length > 0 && (
+                <div className="merge-results">
+                  <span className="merge-results-label">翻译合成字幕</span>
+                  <button
+                    className="button small danger merge-results-cleanup"
+                    disabled={lock || !connected}
+                    title={`只删除全部 ${translationsCleanup.count} 份翻译合成字幕，合成字幕本身与合成视频不受影响`}
+                    onClick={() => void deleteAllProducts('translations')}
+                  >
+                    {busy === translationsCleanup.busy
+                      ? '删除中…'
+                      : `一键删除翻译合成字幕 · ${translationsCleanup.count}`}
+                  </button>
+                  {translatedMerges.slice(0, 6).map((record) => (
+                    <a
+                      key={record.id}
+                      className="button small download merge-result-name"
+                      href={record.translation!.url}
+                      download
+                      title={'下载 ' + fileNameFromUrl(record.translation!.url)}
+                      onClick={(event) =>
+                        void saveFile(
+                          event,
+                          record.translation!.url,
+                          fileNameFromUrl(record.translation!.url),
+                        )
+                      }
+                    >
+                      {fileNameFromUrl(record.translation!.url)}
+                    </a>
+                  ))}
+                  {translatedMerges.length > 6 && (
+                    <span className="muted">… 另有 {translatedMerges.length - 6} 个</span>
+                  )}
+                </div>
+              )}
             </div>
             <div className="job-list">
               {visibleJobs.length === 0 ? (
@@ -1899,12 +2070,7 @@ export function App() {
                         <label
                           className={
                             'merge-check' +
-                            (batchScene === 'merge' && !job.output
-                              ? ' disabled'
-                              : (batchScene === 'translate' || batchScene === 'captions') &&
-                                  !job.props?.lines.length
-                                ? ' disabled'
-                                : '')
+                            (isJobSelectable(job, batchScene) ? '' : ' disabled')
                           }
                           title={
                             batchScene === 'merge'
@@ -1934,22 +2100,10 @@ export function App() {
                                 ? mergeOrder.has(job.id)
                                 : batchScene === 'captions'
                                   ? captionOrder.has(job.id)
-                                  : batchSelection.includes(job.id)
+                                  : sceneSelection.includes(job.id)
                             }
-                            disabled={
-                              lock ||
-                              (batchScene === 'merge'
-                                ? !job.output
-                                : (batchScene === 'translate' || batchScene === 'captions') &&
-                                  !job.props?.lines.length)
-                            }
-                            onChange={() =>
-                              batchScene === 'merge'
-                                ? toggleMerge(job.id)
-                                : batchScene === 'captions'
-                                  ? toggleCaption(job.id)
-                                  : toggleBatch(job.id)
-                            }
+                            disabled={lock || !isJobSelectable(job, batchScene)}
+                            onChange={() => toggleSceneJob(job.id)}
                           />
                           {batchScene === 'merge' && mergeOrder.get(job.id) && (
                             <span className="merge-order">{mergeOrder.get(job.id)}</span>
@@ -2290,7 +2444,7 @@ export function App() {
           onStage={stageDraft}
           onCancel={finishEditing}
           onSave={() => void saveTask(false, false, activeDraft?.lines)}
-          onRender={() => void saveTask(true, false, activeDraft?.lines)}
+          onRender={() => void saveTask(true, false, activeDraft?.lines, true)}
           onRestore={() => void restoreOriginal()}
           hasOriginal={Boolean(editing.sourceCaptions)}
         />
@@ -2303,7 +2457,7 @@ export function App() {
           captionMerge={Boolean(translateTargetMerge)}
           count={
             batchTranslateOpen && !translateTargetMerge
-              ? selectedBatchJobs.filter((j) => j.props?.lines.length).length
+              ? selectedTranslateJobs.filter((j) => j.props?.lines.length).length
               : undefined
           }
           language={translateLang}

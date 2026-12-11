@@ -169,15 +169,45 @@ describe('合并字幕记录', () => {
     expect(warning).toContain('后端离线');
     expect(srtFiles(h)).toEqual([merge.name]);
   });
-  it('拒绝重复、不足两个、超过十个与无效语言', async () => {
+  it('拒绝重复、不足两个与无效语言', async () => {
     const h = harness();
     await expect(h.manager.create(['a', 'a'], jobs)).rejects.toThrow('重复');
     await expect(h.manager.create(['a'], jobs)).rejects.toThrow('至少选择两个');
-    await expect(h.manager.create(Array(11).fill('a'), jobs)).rejects.toThrow('最多合并 10');
     await expect(
       h.manager.create(['a', 'b'], jobs, { targetLanguage: 'zz', backend: 'deepl' }),
     ).rejects.toThrow('不支持的目标语言');
     expect(h.manager.merges).toHaveLength(0);
+  });
+  it('合并字幕记录加载不限制 100 条', async () => {
+    const name = 'a-captions-20261209-172342.srt';
+    const records = Array.from({ length: 105 }, (_, index) => ({
+      id: 'r' + index,
+      name,
+      output: '/outputs/' + encodeURIComponent(name),
+      sources: [],
+      lines: 0,
+      durationMs: 0,
+      createdAt: '',
+    }));
+    const manager = new CaptionMergeManager({
+      readFile: (async () => JSON.stringify(records)) as unknown as typeof readFileType,
+    });
+    await manager.load();
+    expect(manager.merges).toHaveLength(105);
+  });
+  it('一次合并的份数不设上限，超过十份也按同一套时长偏移', async () => {
+    const ids = Array.from({ length: 11 }, (_, index) => 'j' + index);
+    const manyJobs = ids.map((id) => job(id, 1000, [{ text: id, startMs: 0, endMs: 500 }]));
+    const h = harness();
+    const { merge } = await h.manager.create(ids, manyJobs, undefined, {
+      durations: ids.map(() => 1100),
+    });
+    expect(merge.sources).toHaveLength(11);
+    expect(merge.sources.map((source) => source.startMs)).toEqual(
+      ids.map((_, index) => index * 1100),
+    );
+    expect(merge.durationMs).toBe(12100);
+    expect(h.probes).toEqual([]);
   });
   it('删除记录时移除合并字幕与译文两个文件', async () => {
     const h = harness();
@@ -189,6 +219,37 @@ describe('合并字幕记录', () => {
     expect(h.manager.merges).toHaveLength(0);
     expect(h.removed).toContain(merge.name);
     expect(h.removed).toContain(decodeURIComponent(merge.translation!.url.split('/').pop()!));
+  });
+  it('一键删除全部翻译合成字幕只清译文，保留合成字幕主文件', async () => {
+    const h = harness();
+    const { merge: first } = await h.manager.create(['a', 'b'], jobs, {
+      targetLanguage: 'ja',
+      backend: 'deepl',
+    });
+    const { merge: plain } = await h.manager.create(['b', 'a'], jobs);
+    const translated = decodeURIComponent(first.translation!.url.split('/').pop()!);
+    expect(await h.manager.removeTranslations()).toEqual({ deleted: 1 });
+    expect(h.removed).toContain(translated);
+    expect(h.removed).not.toContain(first.name);
+    expect(h.removed).not.toContain(plain.name);
+    expect(h.manager.merges).toHaveLength(2);
+    expect(h.manager.merges.every((record) => record.translation === undefined)).toBe(true);
+    expect(h.written.get(first.name)).toContain('B2');
+    expect(await h.manager.removeTranslations()).toEqual({ deleted: 0 });
+  });
+  it('一键删除全部合成字幕会带上译文但不碰成片', async () => {
+    const h = harness();
+    const { merge } = await h.manager.create(['a', 'b'], jobs, {
+      targetLanguage: 'zh',
+      backend: 'deepl',
+    });
+    const translated = decodeURIComponent(merge.translation!.url.split('/').pop()!);
+    expect(await h.manager.removeAll()).toEqual({ deleted: 1 });
+    expect(h.manager.merges).toEqual([]);
+    expect(h.removed).toContain(merge.name);
+    expect(h.removed).toContain(translated);
+    expect(h.removed).not.toContain('a.mp4');
+    expect(await h.manager.removeAll()).toEqual({ deleted: 0 });
   });
   it('事后翻译已生成的合并字幕，译文沿用合并时间轴并挂到记录上', async () => {
     const h = harness();

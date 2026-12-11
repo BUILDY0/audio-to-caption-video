@@ -30,7 +30,10 @@ import {
   operationPercent,
   operationKindForBusy,
   jobDetailSections,
+  isJobSelectable,
+  toggleSceneSelection,
   type Model,
+  type BatchScene,
 } from '../web/ui-state';
 const job = (status: Job['status']): Job => ({
   id: 'a',
@@ -512,5 +515,97 @@ describe('非 job 级操作进度展示', () => {
     expect(operationKindForBusy('caption-for-merge')).toBe('caption-merge');
     expect(operationKindForBusy('upload')).toBeNull();
     expect(operationKindForBusy('batch-action')).toBeNull();
+  });
+});
+
+describe('批量操作全选当前列表', () => {
+  const sceneJob = (id: string, options: { output?: boolean; lines?: boolean } = {}): Job => ({
+    ...job('done'),
+    id,
+    name: id + '.wav',
+    ...(options.output ? { output: '/outputs/' + id + '.mp4' } : {}),
+    ...(options.lines
+      ? {
+          props: videoPropsSchema.parse({
+            audioSrc: '/media/' + id + '.wav',
+            durationMs: 1000,
+            lines: [{ text: 'A', startMs: 0, endMs: 500 }],
+          }),
+        }
+      : {}),
+  });
+  const list = [
+    sceneJob('a', { output: true, lines: true }),
+    sceneJob('b', { output: true }),
+    sceneJob('c', { lines: true }),
+    sceneJob('d'),
+  ];
+  it('可选项按场景区分，与行内 checkbox 一致', () => {
+    expect(list.filter((item) => isJobSelectable(item, 'schedule')).map((item) => item.id)).toEqual([
+      'a',
+      'b',
+      'c',
+      'd',
+    ]);
+    expect(list.filter((item) => isJobSelectable(item, 'merge')).map((item) => item.id)).toEqual([
+      'a',
+      'b',
+    ]);
+    expect(
+      list.filter((item) => isJobSelectable(item, 'translate')).map((item) => item.id),
+    ).toEqual(['a', 'c']);
+    expect(list.filter((item) => isJobSelectable(item, 'captions')).map((item) => item.id)).toEqual([
+      'a',
+      'c',
+    ]);
+  });
+  it('全选只勾选当前列表可选项，保留列表外选择并按列表顺序追加', () => {
+    const scenes: [BatchScene, string[]][] = [
+      ['schedule', ['a', 'b', 'c', 'd']],
+      ['translate', ['a', 'c']],
+      ['merge', ['a', 'b']],
+      ['captions', ['a', 'c']],
+    ];
+    for (const [scene, ids] of scenes) {
+      expect(toggleSceneSelection(scene, [], list)).toEqual(ids);
+      expect(toggleSceneSelection(scene, ['outside', 'a'], list)).toEqual([
+        'outside',
+        'a',
+        ...ids.slice(1),
+      ]);
+    }
+    expect(toggleSceneSelection('merge', [], list.slice(2))).toEqual([]);
+  });
+  it('四个批量场景各用一份独立选中列表', () => {
+    const app = readFileSync(path.join(ROOT, 'web/App.tsx'), 'utf8');
+    for (const name of ['schedule', 'translate', 'merge', 'caption'])
+      expect(app).toContain(`[${name}Selection, set${name[0].toUpperCase() + name.slice(1)}Selection]`);
+    const setter = app.match(/function sceneSelectionSetter\(\)[\s\S]*?\n  }/)?.[0] ?? '';
+    for (const name of [
+      'setScheduleSelection',
+      'setTranslateSelection',
+      'setMergeSelection',
+      'setCaptionSelection',
+    ])
+      expect(setter).toContain(name);
+    const derived = app.match(/const sceneSelection =[\s\S]*?: captionSelection;/)?.[0] ?? '';
+    for (const name of [
+      'scheduleSelection',
+      'translateSelection',
+      'mergeSelection',
+      'captionSelection',
+    ])
+      expect(derived).toContain(name);
+    expect(app).toContain('const selectionCount = sceneSelection.length;');
+    expect(app).toContain('const selectedTranslateJobs = translateSelection');
+    expect(app).toContain('onChange={() => toggleSceneJob(job.id)}');
+  });
+  it('已全选时再点一次只取消当前列表的可选项', () => {
+    expect(toggleSceneSelection('merge', ['outside', 'a', 'b'], list)).toEqual(['outside']);
+    expect(toggleSceneSelection('merge', ['outside', 'a', 'b'], list.slice(0, 1))).toEqual([
+      'outside',
+      'b',
+    ]);
+    expect(toggleSceneSelection('schedule', ['a', 'b', 'c', 'd'], list)).toEqual([]);
   });
 });

@@ -52,7 +52,7 @@ pending → normalizing → transcribing → awaiting-review → render-pending 
 
 翻译耗时按 Job 记录：`BatchQueue.writeTranslation()` 从取 provider 到写出 SRT 计时，随 `job.translation` 一起 `update()` 落盘并随 SSE 推送，字段为 `job.translationMs`，手动 / 批量 / 渲染后调度翻译共用且只保留最近一次成功生成的值（翻译失败不覆盖旧译文与旧耗时，旧任务缺字段显示占位符）。任务行新增「翻译」耗时 span，`title` 用 `durationTooltip(job, job.translationMs, '翻译耗时')` 给出实时倍率与 RTF；`totalDurationMs()` 在转录 + 渲染之外累加 `translationMs`，总耗时说明仍排除排队与人工校对。
 
-任务栏「批量操作」（`.batch-bar`）由下拉切换四个场景，默认「任务调度」；行内 checkbox 随场景复用：合并视频只对有 `job.output` 的任务开放且维护有序 `mergeSelection`（≤10），合并字幕只对有 `job.props.lines` 的任务开放且维护有序 `captionSelection`（≤10，↑↓ 调整），翻译与调度使用 `batchSelection`（翻译场景禁用无字幕任务）。「任务调度」经 `POST /api/jobs/actions`（`{action: cancel|start|delete, ids?}`，省略 ids 即全部任务）调用 `BatchQueue.batchAction()`：cancel 只作用于进行中与待校对/待渲染，start 对 `awaiting-review` 走 `approve()`、其余可恢复状态走 `retry()`、进行中与已完成跳过，delete 走 `remove()`；逐任务收集错误，单个失败不中断整批。「翻译」经 `POST /api/jobs/translate-batch` 调用 `BatchQueue.translateMany()` 顺序翻译选中任务，`TranslateDialog` 传 `count` 进入批量模式。
+任务栏「批量操作」（`.batch-bar`）由下拉切换四个场景，默认「任务调度」；行内 checkbox 随场景复用：合并视频只对有 `job.output` 的任务开放且维护有序 `mergeSelection`（↑↓ 调整、数量不设上限），合并字幕只对有 `job.props.lines` 的任务开放且维护有序 `captionSelection`（↑↓ 调整、数量不设上限），翻译与调度各用一份独立列表（`translateSelection` / `scheduleSelection`，翻译场景禁用无字幕任务）。四个场景的选中列表互不影响：`sceneSelectionSetter()` 是场景 → setter 的唯一映射，行内 checkbox、结果条移除、清空选择与全选框都走它；`sceneSelection` 派生当前场景的列表供 `selectionCount` / 全选三态 / 行内 `checked` 读取，删除任务时只从四份列表里剔除失效 id。标题左侧的三态全选框只作用于 `visibleJobs`（筛选 + 搜索后的列表）中 `isJobSelectable(job, scene)` 为真的任务：`toggleSceneSelection()` 全选时按列表顺序追加、保留列表外的已选项，已全选时只移除这些 id，`indeterminate` 表示部分选中；`web/ui-state.ts` 同时提供 `isJobSelectable()` 供行内 checkbox 复用，保证两处可用性一致。「任务调度」经 `POST /api/jobs/actions`（`{action: cancel|start|delete, ids?}`，省略 ids 即全部任务）调用 `BatchQueue.batchAction()`：cancel 只作用于进行中与待校对/待渲染，start 对 `awaiting-review` 走 `approve()`、其余可恢复状态走 `retry()`、进行中与已完成跳过，delete 走 `remove()`；逐任务收集错误，单个失败不中断整批。「翻译」经 `POST /api/jobs/translate-batch` 调用 `BatchQueue.translateMany()` 顺序翻译选中任务，`TranslateDialog` 传 `count` 进入批量模式。
 
 ## 合并字幕
 
@@ -66,13 +66,19 @@ pending → normalizing → transcribing → awaiting-review → render-pending 
 
 ## 成片合并
 
-「合并视频」是文件级操作，不进入 `pump()` 队列、不调用 `renderVideo()`。GUI 维护按选中顺序的 `mergeSelection`，行内 checkbox 只对有 `job.output` 的任务开放，序号可 ↑↓ 调整；`POST /api/merges` 的 body 为 `{ids: string[]}`（2–10 个，顺序即播放顺序）。`MergeManager.create()` 把 `job.output` 经 `outputFilename()` 限制为 `/outputs/` 下单层 `.mp4`，用随包 ffprobe 校验各段的视频编码/宽高/帧率/像素格式与音频编码/采样率/声道数一致（`streamSignature()`），不一致时报错而不产出文件；随后把绝对路径写成 concat 列表，调用随包 ffmpeg `-f concat -safe 0 -c copy -n -movflags +faststart`，输出 `out/<第一段视频名>-merge-<时间>.mp4`（视频名经 `safeOutputName()` 清洗，时间为 `YYYYMMDD-HHmmss`），配合 `-n` 保证旧片不覆盖。
+「合并视频」是文件级操作，不进入 `pump()` 队列、不调用 `renderVideo()`。GUI 维护按选中顺序的 `mergeSelection`，行内 checkbox 只对有 `job.output` 的任务开放，序号可 ↑↓ 调整；`POST /api/merges` 的 body 为 `{ids: string[]}`（至少 2 个、数量不设上限，顺序即播放顺序）。`MergeManager.create()` 把 `job.output` 经 `outputFilename()` 限制为 `/outputs/` 下单层 `.mp4`，用随包 ffprobe 校验各段的视频编码/宽高/帧率/像素格式与音频编码/采样率/声道数一致（`streamSignature()`），不一致时报错而不产出文件；随后把绝对路径写成 concat 列表，调用随包 ffmpeg `-f concat -safe 0 -c copy -n -movflags +faststart`，输出 `out/<第一段视频名>-merge-<时间>.mp4`（视频名经 `safeOutputName()` 清洗，时间为 `YYYYMMDD-HHmmss`），配合 `-n` 保证旧片不覆盖。
 
-「分组合并选中视频」打开 `web/GroupMergeDialog.tsx`；弹窗顶部「当前资源池」用 `resourcePool()` 按选中顺序列出文件名（可一键复制），并实时显示当前正则的分组 key、舍弃项与命中 token，正则无效或空时只列文件名；`web/group-merge.ts` 的 `planGroupMerges()` 逐个视频文件名跑正则（有捕获组取 `match[1]`，否则取 `match[0]`，未匹配舍弃），按 key 分组后用 `sortByTokens()` 稳定排序（英文逗号分隔 token，都命中按 token 索引、命中优先于未命中、都没命中位置不变），产物名前缀由 `outputStem()` 对齐服务端 `safeOutputName()`，表格展示「分组 | 合并产物文件名 | 视频列表（按顺序展示）」，单视频分组跳过、超过 10 个视频的分组禁止确定。确定后 `POST /api/merges/groups`（`{groups: string[][]}`）逐组调用 `MergeManager.create()`，单组失败不影响其余分组，结果进「合并成片」并可展开视频列表（复用 `.merge-selection` 交互）。
+「分组合并选中视频」打开 `web/GroupMergeDialog.tsx`；弹窗顶部「当前资源池」用 `resourcePool()` 按选中顺序列出文件名（可一键复制），并实时显示当前正则的分组 key、舍弃项与命中 token，正则无效或空时只列文件名；`web/group-merge.ts` 的 `planGroupMerges()` 逐个视频文件名跑正则（有捕获组取 `match[1]`，否则取 `match[0]`，未匹配舍弃），按 key 分组后用 `sortByTokens()` 稳定排序（英文逗号分隔 token，都命中按 token 索引、命中优先于未命中、都没命中位置不变），产物名前缀由 `outputStem()` 对齐服务端 `safeOutputName()`，表格展示「分组 | 合并产物文件名 | 视频列表（按顺序展示）」，单视频分组跳过，组内数量不设上限（`GroupPlan` 不再有 `oversized` 阻断）。确定后 `POST /api/merges/groups`（`{groups: string[][]}`）逐组调用 `MergeManager.create()`，单组失败不影响其余分组，结果进「合并成片」并可展开视频列表（复用 `.merge-selection` 交互）。
 
 「合并字幕」场景的「分组合并选中字幕」复用同一个 `GroupMergeDialog`（`mode="caption"`）与 `resourcePool()` / `planGroupMerges()`：资源池展示 `srtFileName(job)`，`planGroupMerges()` 第 5 参传 `captionMergeProductName()` 以对齐服务端 SRT 命名，文案与列表名随 mode 切换。确定后 `POST /api/caption-merges/groups`（`{groups, translate?}`）调用 `CaptionMergeManager.createGroups()` 逐组创建，单组失败或译文 `warning` 计入 `errors` 而不中断其余分组；结果进「合并字幕」结果区。
 
 记录写入 `.data/merges.json` 并随 `/api/batch/status` SSE 的 `merges` 字段推送；`GET /api/merges` 提供列表，`POST /api/merges/:id/delete` 只删除记录引用的合并成片。`scripts/cleanup.mjs` 把合并记录的 `output` 一并计入 `out/` 保护集合，`--all` 才会删除。合并产物不算 Job，因此不受重启中断标记、任务精简和状态机影响。
+
+服务端与 GUI 的合并数量上限已全部解除：`server/index.ts` 的 `mergeIds` 只保留 `min(2)`、两个 `groups` 数组不再 `max(50)`，`MergeManager.create()` / `CaptionMergeManager.create()` 不再拒绝 10 个以上 ids，两个 manager 的 `load()` 也不再 `.slice(0, 100)`，前端 `toggleMerge()` / `toggleCaption()` 不再截断选择；仅「至少两个」的语义限制保留（`MergeManager`、`CaptionMergeManager`、`planGroupMerges()` 的 `singles` 与 zod 的 `min(2)` 一致）。结果区为控制高度仍只展示前 6 条并提示「另有 N 个」。
+
+## 产物分类一键删除
+
+一键删除入口挂在各自的 `.merge-results` 结果 bar 上，bar 与按钮只在该类产物存在时才渲染（`merges.length`、`captionMerges.length`、`translatedMerges.length` 各自条件渲染；第三类「翻译合成字幕」bar 列出译文 SRT 下载名），每条结果原有的单个「删除」按钮保持不变；按钮带各类数量、二次确认、`busy` 锁与 SSE 之后的即时状态刷新：`POST /api/merges/delete-all` → `MergeManager.removeAll()` 只删 `merges.json` 全部记录引用的 MP4；`POST /api/caption-merges/delete-all` → `CaptionMergeManager.removeAll()` 删全部主 SRT 与随记录关联的译文 SRT；`POST /api/caption-merges/delete-translations` → `CaptionMergeManager.removeTranslations()` 只删译文 SRT 并清 `record.translation`，保留合并字幕记录与主文件，可再事后翻译。三个方法都先校验 `MERGE_NAME` / `outputFilename()` / `CAPTION_MERGE_NAME` / `captionMergeFilename()`（译文还校验不能等于主字幕名）再删文件，最后一次性 `emitChange()` 推送 SSE 与落盘 `deleted` 计数；任务、原始成片和其它类别产物都不受影响。
 
 ## 非 job 级操作的进度反馈
 

@@ -536,6 +536,36 @@ try {
   findings.push(
     '全屏分栏校对、时间复制与行操作、暂存草稿预览、保存失败不丢草稿、保存不关闭弹窗均正常',
   );
+  // 「保存并渲染」提交成功后应退出校对；拦截 /edit 避免断言真的启动渲染。
+  await page.evaluate((job) => {
+    const actual = window.fetch;
+    let once = true;
+    window.fetch = async (input, init) => {
+      if (once && typeof input === 'string' && input.endsWith('/edit')) {
+        once = false;
+        return new Response(JSON.stringify(job), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return actual(input, init);
+    };
+  }, await getJob(id));
+  await page.evaluate(() => {
+    Array.from(document.querySelectorAll('button'))
+      .find((b) => b.textContent?.startsWith('校对字幕 ·'))!
+      .click();
+  });
+  await until(
+    () => page.evaluate(() => Boolean(document.querySelector('.caption-dialog'))),
+    '重新打开校对',
+  );
+  await click('保存并渲染');
+  await until(
+    () => page.evaluate(() => !document.querySelector('.caption-dialog')),
+    '保存并渲染关闭校对弹窗',
+  );
+  findings.push('「保存并渲染」提交成功后关闭字幕校对弹窗');
   await click('画面');
   assert(
     await page.evaluate(
