@@ -284,6 +284,54 @@ describe('单任务编辑和重新渲染', () => {
     await until(() => job.status === 'done');
     expect(job.needsTranscription).toBe(false);
   });
+  it('重新转录与保存共用一次 edit，未保存的转录设置会一并落盘', async () => {
+    const queue = createQueue();
+    const [job] = queue.submit({
+      files: [{ assetId: 'a' }],
+      settings: { ...defaultForm, review: false },
+    });
+    await until(() => job.status === 'done');
+    expect(job.transcriptionConfig?.language).toBe('en');
+    queue.edit(job.id, {
+      settings: { ...job.settings, language: 'auto' },
+      render: true,
+      retranscribe: true,
+    });
+    expect(job.settings.language).toBe('auto');
+    expect(job.needsTranscription).toBe(true);
+    await until(() => job.status === 'done');
+    expect(job.transcriptionConfig?.language).toBe('auto');
+    expect(job.needsTranscription).toBe(false);
+  });
+  it('转录失败任务保存设置后仍待重新转录，重试沿用已保存设置', async () => {
+    const failed: Job = {
+      id: 'failed',
+      assetId: 'a',
+      name: 'sample.wav',
+      title: '失败任务',
+      status: 'error',
+      progress: 0,
+      stage: '转录失败',
+      settings: { ...defaultForm, review: false },
+      createdAt: '2026-01-01T00:00:00.000Z',
+      stem: 'failed',
+    };
+    const queue = createQueue({
+      readFile: (async () => JSON.stringify([failed])) as unknown as typeof readFileType,
+    });
+    await queue.load();
+    const job = queue.jobs[0];
+    expect(job.needsTranscription).toBe(true);
+    queue.edit(job.id, { settings: { ...job.settings, language: 'auto' } });
+    expect(job.settings.language).toBe('auto');
+    expect(job.status).toBe('error');
+    expect(job.stage).toBe('修改已保存，请重新转录');
+    expect(job.needsTranscription).toBe(true);
+    queue.retry(job.id);
+    await until(() => job.status === 'done');
+    expect(job.settings.language).toBe('auto');
+    expect(job.transcriptionConfig?.language).toBe('auto');
+  });
   it('转录参数改回后不残留待重新转录，重试只重新渲染', async () => {
     let transcribeCalls = 0;
     const queue = createQueue({

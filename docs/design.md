@@ -36,7 +36,7 @@ pending → normalizing → transcribing → awaiting-review → render-pending 
 
 `BatchQueue.pump()` 只负责给 `pending` / `render-pending` 的 job 建 `active` + `AbortController` 并启动 `execute()`；真正的额度由 `runStage()` 的 `acquireSlot()` / `grantSlots()` 管理，排队者进 `slotWaiters`（FIFO，`jobConcurrency` 不满足的跳过而不阻塞后续），取消时由 `enqueue()` 从队列摘除并归还已发放的额度。GPU 转录把 `SerialGate.lock()` 的等待与执行拆开：先 `releaseStageSlot()`、`stage` 显示「等待 GPU 转录空闲」，拿到令牌才 `reacquireStageSlot()` 并置「离线语音转录（GPU 批处理）」，`finally` 一定 `unlock()`。渲染后翻译由 `runTranslationStage()` 走独立的 `ioWaiters` 池（容量 2），与计算槽互不影响。`active` / `controllers` 仍覆盖到 `execute()` 结束（含翻译），因此取消、编辑白名单、SSE 状态与 `load()` 的重启中断语义不变；大批任务排队不逐条 `update()`，避免 SSE 全量快照风暴。
 
-新批次和单任务草稿独立；未保存切换前确认。保存与渲染分离，模型/语言/后端/起点改变需要重新转录；处理中禁止编辑。输出用唯一文件名，旧片不覆盖。工作台载入当前预览，内部修改不自动写回队列。
+新批次和单任务草稿独立；未保存切换前确认。保存与渲染分离，模型/语言/后端/起点改变需要重新转录；处理中禁止编辑。输出用唯一文件名，旧片不覆盖。工作台载入当前预览，内部修改不自动写回队列。转录失败（无字幕）任务保存修改后仍留在编辑区，主按钮为「重新转录此任务」，保存和重转录在左侧连贯完成；重新转录与保存共用 `/api/jobs/:id/edit`，会一并写入当前编辑区设置（有草稿时按钮显示「保存并重新转录」），只有提交重新转录后才退出编辑区。
 
 新批次的「转录后先校对」写入 `settings.review`；任务处于转录完成前（`pending` / `normalizing` / `transcribing`）时都可以操作任务行的「需校对」开关，通过 `/api/jobs/:id/review` 修改同一字段，转录执行写入 `props` 后才读取它决定是否停在 `awaiting-review`。前端 `canSetReview()` 与服务端 `setReview()` 使用同一状态白名单；转录完成后（含校对与渲染阶段）开关与接口都不可用，避免对已完成字幕产生副作用。
 

@@ -222,13 +222,12 @@ export function App() {
     busy && ['merge', 'caption-merge', 'caption-for-merge'].includes(busy),
   );
   const editable = Boolean(editing && canEditJob(editing));
+  // 转录失败等还没有字幕的任务无法渲染，编辑区的主操作应为重新转录。
+  const missingCaptions = Boolean(editor && editing && !editing.props);
+  const editActionDisabled = lock || !connected || !editable || Boolean(formError);
+  const retranscribeDisabled = editActionDisabled || Boolean(asrProblem);
   const renderDisabled =
-    lock ||
-    !connected ||
-    !editable ||
-    !editing?.props ||
-    asrChanged ||
-    Boolean(formError || captionBothError);
+    editActionDisabled || !editing?.props || asrChanged || Boolean(captionBothError);
   const inform = (text: string, error = false) => setNotice({ text, error });
   /** 译文产物 URL 不变，用 createdAt + 本地保存次数绕过静态缓存与 React effect 依赖。 */
   const translationReadUrl = (url: string, createdAt?: string) =>
@@ -536,7 +535,9 @@ export function App() {
       setJobs((old) => old.map((job) => (job.id === updated.id ? updated : job)));
       const settings = formSchema.parse({ ...updated.settings, title: updated.title });
       const lines = updated.props?.lines.map((line) => ({ ...line })) ?? [];
-      if (retranscribe || !updated.props) {
+      // 只有提交重新转录（任务随即进入处理中、不再可编辑）才退出编辑区。
+      // 转录失败还没有字幕时保存后要留在编辑区，继续在同一侧点「重新转录此任务」。
+      if (retranscribe) {
         setEditor(null);
         resetCaptionSession();
       } else {
@@ -558,7 +559,9 @@ export function App() {
             : '已提交渲染，保留当前任务预览和设置；旧成片不会覆盖。'
           : captionForm
             ? '草稿已保存为任务字幕，工作台预览与后续渲染都会使用这份字幕。'
-            : '修改已保存；点击渲染生成新成片。',
+            : !updated.props
+              ? '修改已保存；点「重新转录此任务」按当前设置重新生成字幕。'
+              : '修改已保存；点击渲染生成新成片。',
       );
     } catch (error) {
       inform(error instanceof Error ? error.message : String(error), true);
@@ -1319,11 +1322,15 @@ export function App() {
   const taskRunning = Boolean(editing && isRunning(editing));
   const renderLabel = taskRunning
     ? '正在处理…'
-    : dirty
-      ? '保存并渲染'
-      : editing?.status === 'done'
-        ? '重新渲染'
-        : '渲染此任务';
+    : missingCaptions
+      ? dirty
+        ? '保存并重新转录'
+        : '重新转录此任务'
+      : dirty
+        ? '保存并渲染'
+        : editing?.status === 'done'
+          ? '重新渲染'
+          : '渲染此任务';
   return (
     <div className="app-shell">
       <header className="app-header">
@@ -1540,13 +1547,21 @@ export function App() {
                   <p className="inline-error">字幕有无效内容或时间，请校对后保存。</p>
                 )}
                 {asrChanged && (
-                  <p className="help warning">转录参数已改变，请重新转录；不能直接渲染旧字幕。</p>
+                  <p className="help warning">
+                    {missingCaptions
+                      ? '转录参数已改变，请重新转录生成字幕。'
+                      : '转录参数已改变，请重新转录；不能直接渲染旧字幕。'}
+                  </p>
                 )}
                 {asrRestorePending && (
                   <p className="help warning">
                     转录参数已改回但尚未保存；点「保存修改」后任务才会按原参数处理。
                   </p>
                 )}
+                {missingCaptions && (
+                  <p className="help">任务还没有字幕；重新转录会一并保存当前编辑区设置。</p>
+                )}
+                {missingCaptions && asrProblem && <p className="inline-error">{asrProblem}</p>}
                 <div className="action-row">
                   <button
                     className="button"
@@ -1563,24 +1578,28 @@ export function App() {
                   </button>
                   <button
                     className="button primary"
-                    disabled={renderDisabled}
-                    onClick={() => void saveTask(true)}
+                    disabled={missingCaptions ? retranscribeDisabled : renderDisabled}
+                    onClick={() => void saveTask(true, missingCaptions)}
                   >
                     {busy === 'save' ? '处理中…' : renderLabel}
                   </button>
                 </div>
-                <details className="rerun-options">
-                  <summary>重新转录</summary>
-                  <p className="help">会重新生成字幕；仅调整画面或校对文字无需重新转录。</p>
-                  {asrProblem && <p className="inline-error">{asrProblem}</p>}
-                  <button
-                    className="button full"
-                    disabled={lock || !connected || !editable || Boolean(formError || asrProblem)}
-                    onClick={() => void saveTask(true, true)}
-                  >
-                    重新转录此任务
-                  </button>
-                </details>
+                {!missingCaptions && (
+                  <details className="rerun-options">
+                    <summary>重新转录</summary>
+                    <p className="help">
+                      会按当前编辑区的设置保存并重新生成字幕；仅调整画面或校对文字无需重新转录。
+                    </p>
+                    {asrProblem && <p className="inline-error">{asrProblem}</p>}
+                    <button
+                      className="button full"
+                      disabled={retranscribeDisabled}
+                      onClick={() => void saveTask(true, true)}
+                    >
+                      重新转录此任务
+                    </button>
+                  </details>
+                )}
               </>
             ) : (
               <>
