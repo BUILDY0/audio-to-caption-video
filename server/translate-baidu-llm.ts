@@ -96,17 +96,19 @@ export function baiduLlmBody(
 
 /**
  * The llm model sometimes splits one cue at punctuation (e.g. "And then..." →
- * "And then." + ".."), so trans_result has more rows than the batch. Merge adjacent
- * rows only when their src joins back to the original cue; never reorder or drop a cue.
+ * "And then." + ".."), so trans_result has more rows than the batch. A split row may
+ * carry the cue's original space as a prefix ("Yeah." + " Cool food. It's like." +
+ * ".."), so src/dst must keep their whitespace for '' joining to rebuild the cue.
+ * Merge adjacent rows only when their src joins back to the original cue; never
+ * reorder or drop a cue.
  */
 export function alignBaiduLlm(data: unknown, chunk: string[]): string[] | null {
   const exact = alignBaidu(data, chunk, BAIDU_LLM_ERROR_HINTS);
   if (exact) return exact;
   const rows = ((data ?? {}) as BaiduReply).trans_result;
   if (!Array.isArray(rows) || rows.length <= chunk.length) return null;
-  const srcOf = (row: (typeof rows)[number]) => (typeof row?.src === 'string' ? row.src.trim() : '');
-  const dstOf = (row: (typeof rows)[number]) =>
-    typeof row?.dst === 'string' ? clean(row.dst) : '';
+  const srcOf = (row: (typeof rows)[number]) => (typeof row?.src === 'string' ? row.src : '');
+  const dstOf = (row: (typeof rows)[number]) => (typeof row?.dst === 'string' ? row.dst : '');
   const norm = (text: string) => text.replace(/\s+/g, ' ').trim();
   const out: string[] = [];
   let cursor = 0;

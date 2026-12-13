@@ -187,6 +187,41 @@ describe('大模型文本翻译 (API Key)', () => {
     ).toBeNull();
   });
 
+  it('merges split rows whose middle row keeps the original leading space', () => {
+    const chunk = ["Yeah. Cool food. It's like..."];
+    const data = {
+      trans_result: [
+        { src: 'Yeah.', dst: '是啊。' },
+        { src: " Cool food. It's like.", dst: ' 很酷的食物。就像。' },
+        { src: '..', dst: '..' },
+      ],
+    };
+    expect(alignBaiduLlm(data, chunk)).toEqual(['是啊。 很酷的食物。就像。..']);
+  });
+
+  it('keeps a full batch when one cue splits into rows with leading spaces', async () => {
+    const texts = Array.from({ length: 25 }, (_, i) => 'Line ' + i + '.');
+    texts[3] = "Yeah. Cool food. It's like...";
+    const fetchMock = vi.fn((_url: unknown, init: { body: URLSearchParams | string }) => {
+      const result = [];
+      for (const text of qOf(init.body).split('\n')) {
+        if (text === texts[3])
+          result.push(
+            { src: 'Yeah.', dst: '是啊。' },
+            { src: " Cool food. It's like.", dst: ' 很酷的食物。就像。' },
+            { src: '..', dst: '..' },
+          );
+        else result.push({ src: text, dst: '译:' + text });
+      }
+      return reply({ trans_result: result });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const translated = await translateWithBaiduLlm(texts, 'zh');
+    expect(translated).toHaveLength(25);
+    expect(translated[3]).toBe('是啊。 很酷的食物。就像。..');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps a full batch when llm returns one extra split row', async () => {
     const texts = Array.from({ length: 25 }, (_, i) => 'Line ' + i + '.');
     const fetchMock = vi.fn((_url: unknown, init: { body: URLSearchParams | string }) => {
