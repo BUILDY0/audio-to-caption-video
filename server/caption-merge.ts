@@ -15,6 +15,7 @@ import { safeOutputName } from './assets';
 import { executable, outputFilename, parseProbeJson, timestamp, type ProbeResult } from './merge';
 import type { Job } from './batch';
 import { DATA, OUT } from './paths';
+import { logError } from './error-log';
 
 export type CaptionMergeSource = {
   id: string;
@@ -159,7 +160,10 @@ export class CaptionMergeManager extends EventEmitter {
         await this.services.writeFile(temp, json);
         await this.services.rename(temp, CAPTION_MERGE_FILE);
       })
-      .catch((e) => console.error('合并字幕记录保存失败', e));
+      .catch((e) => {
+        console.error('合并字幕记录保存失败', e);
+        logError('persist:caption-merges', e);
+      });
   }
   private async probe(file: string): Promise<ProbeResult> {
     const text = await this.services.run(
@@ -265,6 +269,7 @@ export class CaptionMergeManager extends EventEmitter {
             createdAt: new Date().toISOString(),
           };
         } catch (e) {
+          logError('caption-merge-translation', e, { ids, backend: translation.backend });
           warning = '译文生成失败：' + (e instanceof Error ? e.message : String(e));
         }
       }
@@ -356,6 +361,7 @@ export class CaptionMergeManager extends EventEmitter {
         captionMerges.push(result.merge);
         if (result.warning) errors.push({ group: index + 1, error: result.warning });
       } catch (e) {
+        logError('caption-merge-group', e, { group: index + 1 });
         errors.push({
           group: index + 1,
           error: e instanceof Error ? e.message : String(e),

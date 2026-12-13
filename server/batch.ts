@@ -27,6 +27,7 @@ import { gpuGate } from './asr/serial-gate';
 import { getModel, isModelInstalled } from './models/manager';
 import { renderVideo, encodingOptionsFrom } from './render';
 import { DATA, UPLOADS, OUT, API_ORIGIN } from './paths';
+import { logError } from './error-log';
 export type JobStatus =
   | 'pending'
   | 'normalizing'
@@ -230,7 +231,10 @@ export class BatchQueue extends EventEmitter {
             await this.services.writeFile(temp, json);
             await this.services.rename(temp, path.join(DATA, 'jobs.json'));
           })
-          .catch((e) => console.error('队列保存失败', e));
+          .catch((e) => {
+            console.error('队列保存失败', e);
+            logError('persist:jobs', e);
+          });
       }, 250);
   }
   private update(job: Job, patch: Partial<Job>) {
@@ -398,6 +402,7 @@ export class BatchQueue extends EventEmitter {
           )),
         });
       } catch (e) {
+        logError('translate-batch', e, { id, language, backend });
         errors.push({ id, error: e instanceof Error ? e.message : String(e) });
       }
     }
@@ -554,6 +559,7 @@ export class BatchQueue extends EventEmitter {
           changed++;
         }
       } catch (e) {
+        logError('job-action', e, { id: job.id, action });
         errors.push({ id: job.id, error: e instanceof Error ? e.message : String(e) });
       }
     }
@@ -695,13 +701,15 @@ export class BatchQueue extends EventEmitter {
               stage: '已取消',
               finishedAt: new Date().toISOString(),
             });
-          } else
+          } else {
+            logError('job', e, { id: job.id, name: job.name, stage: job.stage });
             this.update(job, {
               status: 'error',
               stage: '处理失败',
               error: e instanceof Error ? e.message : String(e),
               finishedAt: new Date().toISOString(),
             });
+          }
         })
         .finally(() => {
           this.active.delete(job.id);
@@ -750,6 +758,7 @@ export class BatchQueue extends EventEmitter {
     } catch (e) {
       if (signal.aborted) throw e;
       // 成片已经完成：翻译失败只记录提示，不把任务打回失败态。
+      logError('auto-translate', e, { id: job.id, name: job.name });
       this.update(job, {
         notice: '渲染已完成，自动翻译失败：' + (e instanceof Error ? e.message : String(e)),
       });
@@ -830,6 +839,7 @@ export class BatchQueue extends EventEmitter {
       const cpuModel = getModel(getModel(job.settings.modelId).cpuModelId);
       if (!(await isModelInstalled(cpuModel)))
         throw new Error('GPU 失败且回退 CPU 模型未安装：' + String(e));
+      logError('gpu-fallback', e, { id: job.id, name: job.name });
       selection = { adapter: cpuAdapter, modelId: cpuModel.id };
       this.update(job, {
         backendUsed: 'whisper-cpp',

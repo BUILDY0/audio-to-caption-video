@@ -7,6 +7,7 @@ import { DATA, OUT, CACHE } from './paths';
 import { runProcess } from './process';
 import { safeOutputName } from './assets';
 import type { Job } from './batch';
+import { logError } from './error-log';
 
 export type MergeSource = { id: string; name: string; title: string };
 export type MergeRecord = {
@@ -172,7 +173,10 @@ export class MergeManager extends EventEmitter {
         await this.services.writeFile(temp, json);
         await this.services.rename(temp, MERGE_FILE);
       })
-      .catch((e) => console.error('合并记录保存失败', e));
+      .catch((e) => {
+        console.error('合并记录保存失败', e);
+        logError('persist:merges', e);
+      });
   }
   private async probe(file: string) {
     const text = await this.services.run(

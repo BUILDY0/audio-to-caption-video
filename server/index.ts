@@ -23,6 +23,7 @@ import { getWhisperExecutablePath } from './asr/whisper-cpp';
 import { WHISPER_HOME } from './paths';
 import { WHISPER_VERSION } from './asr/whisper-cpp';
 import { runCleanupOnExit, runStartupCleanup } from './process';
+import { installCrashLogger, logError } from './error-log';
 const idSchema = z.object({ id: z.string().min(1).max(100) });
 const batchSchema = z.object({
   files: z.array(z.object({ assetId: z.uuid(), title: z.string().max(200).optional() })).min(1),
@@ -98,6 +99,7 @@ export async function buildApp() {
   app.setErrorHandler((error, req, reply) => {
     const e = error as Error & { statusCode?: number };
     req.log.error(e);
+    logError('http', e, { method: req.method, url: req.url.split('?')[0] });
     return reply.code(e.statusCode ?? 400).send({ error: e.message });
   });
   await app.register(multipart, {
@@ -194,6 +196,7 @@ export async function buildApp() {
           return { merge, captionMerge: result.merge, warning: result.warning };
         } catch (e) {
           // 成片已完成：字幕失败单独报告，不回滚视频。
+          logError('merge-caption', e, { mergeId: merge.id });
           report(2, '合并字幕未完成，成片已保留');
           return { merge, captionError: e instanceof Error ? e.message : String(e) };
         }
@@ -239,6 +242,7 @@ export async function buildApp() {
                 if (result.warning)
                   errors.push({ group: index + 1, error: result.warning });
               } catch (e) {
+                logError('merge-group-caption', e, { group: index + 1 });
                 errors.push({
                   group: index + 1,
                   error: '合并字幕失败：' + (e instanceof Error ? e.message : String(e)),
@@ -246,6 +250,7 @@ export async function buildApp() {
               }
             }
           } catch (e) {
+            logError('merge-group', e, { group: index + 1 });
             errors.push({ group: index + 1, error: e instanceof Error ? e.message : String(e) });
           }
         }
@@ -475,6 +480,7 @@ export async function buildApp() {
   return app;
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  installCrashLogger();
   // The start wrapper already cleaned up before spawning us.
   if (!process.env.ACV_START_WRAPPER) await runStartupCleanup();
   const app = await buildApp();
