@@ -887,12 +887,111 @@ describe('批量任务调度', () => {
       '每批至少需包含 1 个音频',
     );
   });
+  it('删除时任务已不存在视为幂等成功，不让前端残留幽灵任务行', async () => {
+    const queue = createQueue();
+    const [job] = queue.submit({ files: [{ assetId: 'a' }], settings: defaultForm });
+    queue.remove(job.id);
+    expect(queue.batchAction('delete', [job.id])).toEqual({ changed: 0, errors: [] });
+    expect(queue.batchAction('cancel', [job.id])).toEqual({
+      changed: 0,
+      errors: [{ id: job.id, error: '任务不存在' }],
+    });
+  });
+  it('重复的 id 只处理一次，不虚增计数或产生虚假错误', async () => {
+    const queue = createQueue();
+    const [job] = queue.submit({ files: [{ assetId: 'a' }], settings: defaultForm });
+    expect(queue.batchAction('delete', [job.id, job.id])).toEqual({ changed: 1, errors: [] });
+    expect(queue.jobs).toHaveLength(0);
+  });
   it('未知任务 id 记入失败列表而不是中断整批', () => {
     const queue = createQueue();
     const [job] = queue.submit({ files: [{ assetId: 'a' }], settings: defaultForm });
     const result = queue.batchAction('cancel', [job.id, 'missing']);
     expect(result.changed).toBe(1);
     expect(result.errors).toEqual([{ id: 'missing', error: '任务不存在' }]);
+  });
+});
+
+describe('取消与开始进行中的任务', () => {
+  /** 首个转录像真实子进程一样挂住，直到信号 abort 才 reject。 */
+  const abortableQueue = () => {
+    let calls = 0;
+    const signals: AbortSignal[] = [];
+    const queue = createQueue({
+      selectAdapter: async () => {
+        const held = calls++ === 0;
+        return {
+          adapter: {
+            id: 'whisper-cpp' as const,
+            isAvailable: async () => true,
+            transcribe: async (req: { signal?: AbortSignal }) => {
+              if (!held) return [{ text: 'original', startMs: 0, endMs: 1000 }];
+              return new Promise<never>((_resolve, reject) => {
+                signals.push(req.signal!);
+                req.signal?.addEventListener('abort', () => reject(new Error('已取消')), {
+                  once: true,
+                });
+              });
+            },
+          },
+          modelId: 'tiny.en',
+        };
+      },
+    });
+    const internals = queue as unknown as {
+      running: number;
+      slotWaiters: unknown[];
+      active: Set<string>;
+      controllers: Map<string, AbortController>;
+    };
+    return { queue, signals, internals };
+  };
+  const settled = async (internals: { active: Set<string>; running: number }) =>
+    until(() => internals.active.size === 0 && internals.running === 0);
+
+  it('取消单个转录中的任务归还计算槽，排队任务继续处理', async () => {
+    const { queue, signals, internals } = abortableQueue();
+    const [first, second] = queue.submit({
+      files: [{ assetId: 'a' }, { assetId: 'b' }],
+      settings: { ...defaultForm, jobConcurrency: 1 },
+    });
+    await until(() => first.status === 'transcribing');
+    expect(signals).toHaveLength(1);
+    expect(internals.slotWaiters).toHaveLength(1);
+    queue.cancel(first.id);
+    expect(first.status).toBe('cancelled');
+    expect(signals[0].aborted).toBe(true);
+    await until(() => second.status === 'awaiting-review');
+    await settled(internals);
+    expect(internals.slotWaiters).toEqual([]);
+    expect(internals.controllers.size).toBe(0);
+  });
+  it('取消所有任务不重启队列，随后开始所有任务可重新跑完', async () => {
+    const { queue, signals, internals } = abortableQueue();
+    const jobs = queue.submit({
+      files: [{ assetId: 'a' }, { assetId: 'b' }, { assetId: 'c' }],
+      settings: { ...defaultForm, review: false, jobConcurrency: 1 },
+    });
+    await until(() => jobs[0].status === 'transcribing');
+    const result = queue.batchAction('cancel');
+    expect(result.changed).toBe(3);
+    expect(result.errors).toEqual([]);
+    expect(jobs.every((job) => job.status === 'cancelled')).toBe(true);
+    expect(signals[0].aborted).toBe(true);
+    await settled(internals);
+    expect(queue.batchAction('start').changed).toBe(3);
+    await until(() => jobs.every((job) => job.status === 'done'));
+    await settled(internals);
+  });
+  it('取消后立即开始不把重启的任务打回取消态', async () => {
+    const { queue, internals } = abortableQueue();
+    const [job] = queue.submit({ files: [{ assetId: 'a' }], settings: defaultForm });
+    await until(() => job.status === 'transcribing');
+    expect(queue.batchAction('cancel').changed).toBe(1);
+    const result = queue.batchAction('start');
+    expect(result.errors).toEqual([]);
+    await until(() => job.status === 'awaiting-review');
+    await settled(internals);
   });
 });
 

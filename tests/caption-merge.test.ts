@@ -390,6 +390,34 @@ describe('合并字幕记录', () => {
     expect(result.errors[0]).toEqual({ group: 1, error: expect.stringContaining('后端离线') });
     expect(srtFiles(h)).toHaveLength(1);
   });
+  it('同一秒内分组合并同前缀任务不会互相覆盖产物', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-01-02T03:04:05Z'));
+    try {
+      const h = harness(undefined, undefined, { a: 1100, b: 2100, c: 1100, d: 2100 });
+      const sameStemJobs = [
+        { ...job('a', 1000, [{ text: 'A', startMs: 0, endMs: 500 }]), name: 'same.ogg' },
+        job('b', 2000, [{ text: 'B', startMs: 0, endMs: 1000 }]),
+        { ...job('c', 1000, [{ text: 'C', startMs: 0, endMs: 500 }]), name: 'same.ogg' },
+        job('d', 2000, [{ text: 'D', startMs: 0, endMs: 1000 }]),
+      ];
+      const result = await h.manager.createGroups(
+        [
+          ['a', 'b'],
+          ['c', 'd'],
+        ],
+        sameStemJobs,
+      );
+      expect(result.errors).toEqual([]);
+      expect(result.captionMerges).toHaveLength(2);
+      expect(new Set(result.captionMerges.map((merge) => merge.name)).size).toBe(2);
+      expect(srtFiles(h)).toHaveLength(2);
+      for (const merge of result.captionMerges)
+        expect(h.written.get(merge.name)).toContain(merge.sources[0].id.toUpperCase());
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it('产名规则与清理脚本共用同一正则，且只接受单层文件名', () => {
     expect(CAPTION_MERGE_NAME.test('a-captions-20261209-120000.srt')).toBe(true);
     expect(CAPTION_MERGE_NAME.test('a-captions-20261209-120000.zh.deepl.srt')).toBe(true);

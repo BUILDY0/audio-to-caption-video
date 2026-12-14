@@ -432,8 +432,10 @@ export class BatchQueue extends EventEmitter {
     input: { settings: unknown; lines?: unknown; render?: boolean; retranscribe?: boolean },
   ) {
     const job = this.get(id);
+    // 取消后旧 execute() 还在收尾时，active 尚未清除：已中止的旧执行可以安全重启，
+    // pump() 的 catch/finally 会跳过过期状态并接着启动新一轮。
     if (
-      this.active.has(id) ||
+      (this.active.has(id) && !this.controllers.get(id)?.signal.aborted) ||
       !['done', 'ready', 'awaiting-review', 'error', 'cancelled'].includes(job.status)
     )
       throw new Error('任务正在处理，请等结束或取消后再编辑');
@@ -523,7 +525,11 @@ export class BatchQueue extends EventEmitter {
     const job = this.get(id);
     if (['done', 'error', 'cancelled'].includes(job.status)) return job;
     this.controllers.get(id)?.abort();
-    this.update(job, { status: 'cancelled', stage: '已取消' });
+    this.update(job, {
+      status: 'cancelled',
+      stage: '已取消',
+      finishedAt: new Date().toISOString(),
+    });
     this.pump();
     return job;
   }
@@ -531,10 +537,13 @@ export class BatchQueue extends EventEmitter {
   batchAction(action: 'cancel' | 'start' | 'delete', ids?: string[]) {
     const errors: { id: string; error: string }[] = [];
     const targets: Job[] = [];
-    for (const id of ids ?? this.jobs.map((job) => job.id)) {
+    // 同一 id 只处理一次：删除后再次命中会误报「任务不存在」，并让前端保留已删任务。
+    for (const id of new Set(ids ?? this.jobs.map((job) => job.id))) {
       try {
         targets.push(this.get(id));
       } catch (e) {
+        // 删除是幂等的：任务已被其它标签页删掉时不算失败，前端会把该 id 从本地列表剔除。
+        if (action === 'delete' && e instanceof Error && e.message === '任务不存在') continue;
         errors.push({ id, error: e instanceof Error ? e.message : String(e) });
       }
     }
@@ -695,6 +704,10 @@ export class BatchQueue extends EventEmitter {
       this.controllers.set(job.id, controller);
       void this.execute(job, controller.signal)
         .catch((e) => {
+          // 取消后立刻重启时状态已不是 cancelled：旧执行的收尾不能把它打回取消态。
+          // 已删除的任务仍需走一次 update() 推送队列快照，只是不再写回队列。
+          if (controller.signal.aborted && this.jobs.includes(job) && job.status !== 'cancelled')
+            return;
           if (controller.signal.aborted) {
             this.update(job, {
               status: 'cancelled',

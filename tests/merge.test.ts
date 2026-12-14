@@ -206,6 +206,30 @@ describe('视频合并顺序与参数', () => {
     expect(h.removed).not.toContain(path.join(OUT, 'a.mp4'));
     expect(await h.manager.removeAll()).toEqual({ deleted: 0 });
   });
+  it('同一秒内批量合并同前缀成片不会重名', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-01-02T03:04:05Z'));
+    try {
+      const signatures = Object.fromEntries(
+        ['a', 'b', 'c', 'd'].map((id) => [id + '.mp4', probe('10')]),
+      );
+      const h = harness(signatures);
+      const sameStemJobs = [
+        { ...job('a', '/outputs/a.mp4'), name: 'same.ogg' },
+        job('b', '/outputs/b.mp4'),
+        { ...job('c', '/outputs/c.mp4'), name: 'same.ogg' },
+        job('d', '/outputs/d.mp4'),
+      ];
+      const first = await h.manager.create(['a', 'b'], sameStemJobs);
+      const second = await h.manager.create(['c', 'd'], sameStemJobs);
+      expect(new Set([first.name, second.name]).size).toBe(2);
+      expect(h.manager.merges).toHaveLength(2);
+      expect(MERGE_NAME.test(first.name)).toBe(true);
+      expect(MERGE_NAME.test(second.name)).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it('合并记录加载不限制 100 条', async () => {
     const name = 'a-merge-20261209-172342.mp4';
     const records = Array.from({ length: 105 }, (_, index) => ({

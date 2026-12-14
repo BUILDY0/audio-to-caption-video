@@ -122,8 +122,13 @@ export function parseProbeJson(text: string): ProbeResult {
     return JSON.parse(text + closers.join('')) as ProbeResult;
   }
 }
+/** 上次发号时刻（ms）；分组合并在同一秒连开多个产物时顺延，避免同前缀产物重名。 */
+let lastStampMs = 0;
+/** YYYYMMDD-HHmmss，仍是整秒格式，产物名正则与清理脚本不需要改动。 */
 export function timestamp() {
-  const date = new Date();
+  const ms = Math.max(Date.now(), Math.floor(lastStampMs / 1000) * 1000 + 1000);
+  lastStampMs = ms;
+  const date = new Date(ms);
   const pad = (n: number) => String(n).padStart(2, '0');
   return (
     String(date.getFullYear()) +

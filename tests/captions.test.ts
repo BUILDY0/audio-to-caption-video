@@ -16,6 +16,30 @@ describe('行级字幕契约', () => {
     expect(CPU_TRANSCRIPTION_OPTIONS.tokensPerItem).toBe(0);
     expect(CPU_TRANSCRIPTION_OPTIONS.tokenLevelTimestamps).toBe(false);
   });
+  it('CPU 转录用自带 runProcess 中止子进程，取消不会变成未捕获异常', async () => {
+    // 第三方 transcribe() 把 AbortSignal 交给 spawn 却不监听 'error'，Node 在 abort 时
+    // 同步 emit AbortError 会终止整个服务；这里同时守住实现来源和中止行为。
+    const source = readFileSync(path.join(ROOT, 'server/asr/whisper-cpp.ts'), 'utf8');
+    expect(source).toContain('runProcess(');
+    expect(source).not.toContain('transcribe, type WhisperModel');
+    const { runProcess } = await import('../server/process');
+    const controller = new AbortController();
+    const uncaught: unknown[] = [];
+    const onUncaught = (error: unknown) => uncaught.push(error);
+    process.on('uncaughtException', onUncaught);
+    try {
+      const running = runProcess(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
+        signal: controller.signal,
+      });
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      controller.abort();
+      await expect(running).rejects.toThrow(/aborted/i);
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      expect(uncaught).toEqual([]);
+    } finally {
+      process.off('uncaughtException', onUncaught);
+    }
+  });
   it('GPU 批处理显式保留时间戳切句，避免整段语音合成一条长字幕', () => {
     const bridge = readFileSync(path.join(ROOT, 'server/asr/gpu_bridge.py'), 'utf8');
     expect(bridge).toContain('without_timestamps=False');
