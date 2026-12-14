@@ -8,7 +8,6 @@ const mergesFile = path.join(DATA, 'merges.json');
 const captionMergesFile = path.join(DATA, 'caption-merges.json');
 const uploads = path.join(DATA, 'uploads');
 const out = path.join(root, 'out');
-const DAY_MS = 24 * 3600 * 1000;
 // 译文 SRT 形如 <stem>.<语言简写>.<后端>.srt；只有 job.translation.url 仍被引用时会保留。
 const TRANSLATED_SRT = /\.[a-z]{2}\.(?:deepl|local-llm|google|baidu|baidu-llm|baidu-domain)\.srt$/;
 // Keep in sync with CAPTION_MERGE_NAME in server/caption-merge.ts.
@@ -22,7 +21,7 @@ const usage = () =>
       '用法: node scripts/cleanup.mjs [--jobs] [--uploads] [--outputs] [--apply] [--all]',
       '  默认按顺序预览任务数据、上传素材和产物；--apply 才真正删除。',
       '  先清理 jobs.json：删除素材或音频 WAV 丢失的任务（任何状态）、已完成但成片丢失的任务，',
-      '  再删除失败/取消的任务、创建时间超过一天的待校对任务；任务条数不设上限。',
+      '  失败/取消与待校对任务按状态保留，任务条数不设上限。',
       '  随后清理上传素材和成片，默认保留剩余任务、合并成片与合并字幕记录引用的文件（含每个任务最新关联的译文字幕）；--all 连这些一起删除。',
       '  .data/presets/（预设图片副本）永不清理；执行前请停止 npm run dev / npm run server。',
     ].join('\n'),
@@ -65,7 +64,6 @@ const mediaName = (url) => {
     return '';
   }
 };
-const createdTime = (job) => Date.parse(job.createdAt) || 0;
 const filenames = new Map(assetIndex.map((asset) => [asset.id, asset.filename]));
 /** 只接受 /outputs/ 下的单层文件名，避免用记录里的地址探测 out/ 之外的路径。 */
 const outputName = (url) => {
@@ -100,17 +98,13 @@ function missingReason(job) {
   }
   return '';
 }
-/** 只删依赖文件丢失的任务、失败/取消及一天前的待校对任务；任务条数不设上限。 */
-function planJobs(list, now = Date.now()) {
-  const cutoff = now - DAY_MS;
+/** 只删依赖文件丢失的任务；失败/取消与待校对任务按状态保留，任务条数不设上限。 */
+function planJobs(list) {
   const removed = new Map();
   const remaining = [];
   for (const job of list) {
     const missing = missingReason(job);
     if (missing) removed.set(job, missing);
-    else if (job.status === 'error' || job.status === 'cancelled') removed.set(job, '失败/取消');
-    else if (job.status === 'awaiting-review' && createdTime(job) < cutoff)
-      removed.set(job, '一天前的待校对');
     else remaining.push(job);
   }
   return { kept: remaining, removed };

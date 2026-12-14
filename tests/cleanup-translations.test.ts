@@ -205,6 +205,38 @@ describe('任务清理与依赖文件', () => {
     expect(await remainingIds()).toEqual(['kept']);
   });
 
+  it('失败/取消/待校对的任务按状态保留，其素材与产物也不会被清理', async () => {
+    const list = [
+      fixtureJob('failed', 'error'),
+      fixtureJob('cancelled', 'cancelled'),
+      fixtureJob('review', 'awaiting-review', {
+        createdAt: new Date(Date.now() - 2 * 24 * 3600 * 1000).toISOString(),
+      }),
+    ];
+    await writeJobs(list);
+    for (const job of list) {
+      await writeFile(path.join(uploads(), job.name), 'audio');
+      await writeFile(path.join(uploads(), job.id + '.wav'), 'wav');
+      await writeFile(path.join(out, job.id + '.mp4'), 'video');
+    }
+    await writeFile(path.join(out, 'orphan.mp4'), 'video');
+    const preview = await exec(process.execPath, [script], { cwd: sandbox });
+    expect(preview.stdout).toContain('保留 3 条');
+    expect(preview.stdout).not.toContain('失败/取消');
+    expect(preview.stdout).not.toContain('一天前的待校对');
+    await exec(process.execPath, [script, '--apply'], { cwd: sandbox });
+    expect(await remainingIds()).toEqual(['failed', 'cancelled', 'review']);
+    expect((await readdir(out)).sort()).toEqual(['cancelled.mp4', 'failed.mp4', 'review.mp4']);
+    expect((await readdir(uploads())).sort()).toEqual([
+      'cancelled.ogg',
+      'cancelled.wav',
+      'failed.ogg',
+      'failed.wav',
+      'review.ogg',
+      'review.wav',
+    ]);
+  });
+
   it('已完成但成片视频丢失的任务会被删除，成片存在的保留', async () => {
     const list = [
       fixtureJob('no-video', 'done'),
