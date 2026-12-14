@@ -370,7 +370,7 @@ DC004 | Fight Club
 DC005 | The Hangover
 DC006 | Top Gun
 DC007 | Lord Of The Rings
-DC008 | Bruno
+DC008 | Brüno
 DC009 | Indiana Jones Saga
 DC010 | Top 10 Scary Movies
 DC011 | Friends
@@ -384,7 +384,7 @@ DC018 | 2012
 DC019 | This Is It
 DC020 | New Moon
 DC021 | Inglourious Basterds
-DC022 | The Pianst
+DC022 | The Pianist
 DC023 | The Proposal
 DC024 | Avatar
 DC025 | District 9
