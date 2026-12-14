@@ -30,6 +30,7 @@ type FixtureJob = {
   createdAt: string;
   settings: object;
   output: string;
+  props?: object;
 };
 const fixtureJob = (id: string, status: string, extra: Partial<FixtureJob> = {}): FixtureJob => ({
   id,
@@ -189,7 +190,8 @@ describe('任务清理与依赖文件', () => {
   it('任何状态下素材或音频 WAV 丢失的任务都会被删除', async () => {
     const list = [
       fixtureJob('missing-asset', 'pending'),
-      fixtureJob('missing-wav', 'awaiting-review'),
+      // 待校对任务已有 props，确实依赖归一化 WAV。
+      fixtureJob('missing-wav', 'awaiting-review', { props: { audioSrc: '/media/missing-wav.wav' } }),
       fixtureJob('kept', 'ready'),
     ];
     await writeJobs(list);
@@ -252,6 +254,34 @@ describe('任务清理与依赖文件', () => {
     const applied = await exec(process.execPath, [script, '--jobs', '--apply'], { cwd: sandbox });
     expect(applied.stdout).toContain('已完成但成片丢失 1 条');
     expect(await remainingIds()).toEqual(['with-video', 'rendering']);
+  });
+
+  it('批量取消后重启清理保留尚未生成归一化 WAV 的任务及其素材', async () => {
+    const list = [
+      fixtureJob('queued', 'cancelled'),
+      fixtureJob('transcribed', 'cancelled', { props: { audioSrc: '/media/transcribed.wav' } }),
+    ];
+    await writeJobs(list);
+    for (const job of list) await writeFile(path.join(uploads(), job.name), 'audio');
+    // 排队中就被取消的任务没有 WAV；转录完成后才取消的任务有 WAV 和产物。
+    await writeFile(path.join(uploads(), 'transcribed.wav'), 'wav');
+    await writeFile(path.join(out, 'transcribed.mp4'), 'video');
+    await writeFile(path.join(out, 'orphan.mp4'), 'video');
+    const preview = await exec(process.execPath, [script], { cwd: sandbox });
+    expect(preview.stdout).toContain('保留 2 条');
+    await exec(process.execPath, [script, '--apply'], { cwd: sandbox });
+    expect(await remainingIds()).toEqual(['queued', 'transcribed']);
+    expect((await readdir(uploads())).sort()).toEqual([
+      'queued.ogg',
+      'transcribed.ogg',
+      'transcribed.wav',
+    ]);
+    expect(await readdir(out)).toEqual(['transcribed.mp4']);
+    expect(
+      (JSON.parse(await readFile(path.join(sandbox, '.data', 'assets.json'), 'utf8')) as {
+        id: string;
+      }[]).map((asset) => asset.id),
+    ).toEqual(['queued', 'transcribed']);
   });
 
   it('assets.json 中无对应记录的素材按丢失处理', async () => {

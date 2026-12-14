@@ -20,7 +20,7 @@ const usage = () =>
     [
       '用法: node scripts/cleanup.mjs [--jobs] [--uploads] [--outputs] [--apply] [--all]',
       '  默认按顺序预览任务数据、上传素材和产物；--apply 才真正删除。',
-      '  先清理 jobs.json：删除素材或音频 WAV 丢失的任务（任何状态）、已完成但成片丢失的任务，',
+      '  先清理 jobs.json：删除素材丢失的任务（任何状态）、已有字幕但归一化 WAV 丢失的任务、已完成但成片丢失的任务，',
       '  失败/取消与待校对任务按状态保留，任务条数不设上限。',
       '  随后清理上传素材和成片，默认保留剩余任务、合并成片与合并字幕记录引用的文件（含每个任务最新关联的译文字幕）；--all 连这些一起删除。',
       '  .data/presets/（预设图片副本）永不清理；执行前请停止 npm run dev / npm run server。',
@@ -77,7 +77,11 @@ const outputName = (url) => {
     return '';
   }
 };
-/** 素材、归一化 WAV 是任何状态任务的前置依赖；已完成的任务还必须有成片视频。 */
+/**
+ * 素材是任何状态任务的前置依赖；只有写出了 props 的任务才依赖归一化 WAV
+ * （props.audioSrc 指向 /media/<id>.wav）；已完成的任务还必须有成片视频。
+ * 排队中或归一化中途被取消的任务从未生成 WAV，不能按依赖丢失删除记录。
+ */
 function missingReason(job) {
   const assetName = filenames.get(job.assetId);
   if (
@@ -86,12 +90,8 @@ function missingReason(job) {
     !existsSync(path.join(uploads, assetName))
   )
     return '素材丢失';
-  if (
-    typeof job.id !== 'string' ||
-    !/^[\w.-]+$/.test(job.id) ||
-    !existsSync(path.join(uploads, job.id + '.wav'))
-  )
-    return '音频 WAV 丢失';
+  if (typeof job.id !== 'string' || !/^[\w.-]+$/.test(job.id)) return '音频 WAV 丢失';
+  if (job.props && !existsSync(path.join(uploads, job.id + '.wav'))) return '音频 WAV 丢失';
   if (job.status === 'done') {
     const name = outputName(job.output);
     if (!name.endsWith('.mp4') || !existsSync(path.join(out, name))) return '已完成但成片丢失';
