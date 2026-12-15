@@ -1033,6 +1033,50 @@ describe('阶段级计算槽', () => {
     await until(() => first.status === 'done' && second.status === 'done');
     expect(first.props?.lines[0].text).toBe('original');
   });
+  it('CPU-only 批量任务转录完成后优先渲染，不卡在转录中 40%', async () => {
+    const gates: (() => void)[] = [];
+    let transcribeCalls = 0;
+    const renderAt: number[] = [];
+    const captions = [{ text: 'original', startMs: 0, endMs: 1000 }];
+    const queue = createQueue({
+      selectAdapter: async () => ({
+        adapter: {
+          id: 'whisper-cpp' as const,
+          isAvailable: async () => true,
+          transcribe: async () => {
+            // 前两次转录由测试放闸，之后的行为完全由队列调度决定。
+            if (++transcribeCalls <= 2)
+              await new Promise<void>((resolve) => {
+                gates.push(resolve);
+              });
+            return captions;
+          },
+        },
+        modelId: 'tiny.en',
+      }),
+      renderVideo: async () => {
+        renderAt.push(transcribeCalls);
+      },
+    });
+    const jobs = queue.submit({
+      files: Array.from({ length: 6 }, (_, i) => ({ assetId: 'a' + i })),
+      settings: { ...defaultForm, review: false, jobConcurrency: 1 },
+    });
+    await until(() => gates.length === 1);
+    gates.shift()!();
+    // 转录完成后等渲染槽，状态应是「等待渲染」，而不是停在「转录中 40%」。
+    await until(() => jobs[0].status === 'render-pending');
+    expect(jobs[0].progress).toBe(40);
+    expect(jobs[0].stage).toContain('等待渲染');
+    await until(() => gates.length === 1);
+    gates.shift()!();
+    await until(() => jobs.every((job) => job.status === 'done'));
+    // 第一次渲染在剩下 4 个转录启动前就拿到了计算槽，且整批都渲染完成。
+    expect(renderAt).toHaveLength(jobs.length);
+    expect(renderAt[0]).toBeLessThan(jobs.length);
+    const internals = queue as unknown as { running: number; slotWaiters: unknown[] };
+    await until(() => internals.running === 0 && internals.slotWaiters.length === 0);
+  });
   it('大批量混合阶段完成后不残留计算槽或准入等待者', async () => {
     const queue = createQueue({
       getTranslator: () => ({

@@ -51,7 +51,7 @@ EncodingOptions（7 项）+ 服务端注入项 ─→ 满足 RenderMediaOptions 
 | `jpegQuality` | 同上 | `number` | `int().min(0).max(100)` | `80` | range：`50–100`，步长 5 | `jpegQuality` | **界面是常用子集**；契约 `0–100` |
 | `pixelFormat` | 同上 | 6 值字符串联合 | `z.enum` 6 值 | `'yuv420p'` | 「高级编码设置」内 select 6 项 | `pixelFormat` | `validPixelFormats` 8 项中排除 `yuva420p`（仅 vp8/vp9）与 `yuva444p10le`（需 PNG 中间帧），其余 6 项全开放 |
 | `renderConcurrency` | `formSchema.extend` | `number` | `int().min(1).max(8)` | `defaultRenderConcurrency(browserCores)`，即 `round(min(8, max(1, cores/2)))`，`cores = navigator.hardwareConcurrency \|\| 4` | select：`1–8` | `concurrency` | 一致；未在 `renderVideo()` 传 `concurrency` 时才用服务端 `availableParallelism()` 兜底 |
-| `jobConcurrency` | `formSchema.extend` | `number` | `int().min(1).max(2)` | `1` | select：`1–2` | 不进入 `renderMedia()`，由 `BatchQueue.pump()` 使用 | 一致；队列硬上限 2，约束的是阶段级计算槽（转录 / 渲染），GPU 转录仍由 `gpuGate` 串行；等待 GPU 令牌与在线翻译不占槽 |
+| `jobConcurrency` | `formSchema.extend` | `number` | `int().min(1).max(2)` | `1` | select：`1–2` | 不进入 `renderMedia()`，由 `BatchQueue.pump()` 使用 | 一致；队列硬上限 2，约束的是阶段级计算槽（转录 / 渲染），已开工任务的渲染阶段优先准入，GPU 转录仍由 `gpuGate` 串行；等待 GPU 令牌与在线翻译不占槽 |
 
 ### 2.3 影响出片但不在此选项卡的字段
 

@@ -32,9 +32,9 @@ FormSettings中的渲染字段（codec、crf、x264Preset、audioCodec、audioBi
 
 ## 队列和草稿
 
-pending → normalizing → transcribing → awaiting-review → render-pending → rendering → translating（仅开启渲染后翻译） → done。保存编辑进入ready；错误/取消可重试。等待校对不占计算槽；`pump()` 的计算槽按**阶段**（转录 / 渲染）而非整个 job 分配，受 `jobConcurrency`（1–2，硬上限 2）约束，等待 GPU 串行锁与 `translating`（I/O 准入池，容量 2）都不占槽。重启把未完成计算（含 translating）标记中断，保留任务与字幕，不自动续跑。
+pending → normalizing → transcribing → awaiting-review → render-pending → rendering → translating（仅开启渲染后翻译） → done；关闭校对时转录写完 props（进度 40）立即置 `render-pending` /「字幕已就绪，等待渲染」，等渲染槽期间不再显示「转录中」。保存编辑进入ready；错误/取消可重试。等待校对不占计算槽；`pump()` 的计算槽按**阶段**（转录 / 渲染）而非整个 job 分配，受 `jobConcurrency`（1–2，硬上限 2）约束，等待 GPU 串行锁与 `translating`（I/O 准入池，容量 2）都不占槽。重启把未完成计算（含 translating）标记中断，保留任务与字幕，不自动续跑。
 
-`BatchQueue.pump()` 只负责给 `pending` / `render-pending` 的 job 建 `active` + `AbortController` 并启动 `execute()`；真正的额度由 `runStage()` 的 `acquireSlot()` / `grantSlots()` 管理，排队者进 `slotWaiters`（FIFO，`jobConcurrency` 不满足的跳过而不阻塞后续），取消时由 `enqueue()` 从队列摘除并归还已发放的额度。GPU 转录把 `SerialGate.lock()` 的等待与执行拆开：先 `releaseStageSlot()`、`stage` 显示「等待 GPU 转录空闲」，拿到令牌才 `reacquireStageSlot()` 并置「离线语音转录（GPU 批处理）」，`finally` 一定 `unlock()`。渲染后翻译由 `runTranslationStage()` 走独立的 `ioWaiters` 池（容量 2），与计算槽互不影响。`active` / `controllers` 仍覆盖到 `execute()` 结束（含翻译），因此取消、编辑白名单、SSE 状态与 `load()` 的重启中断语义不变；大批任务排队不逐条 `update()`，避免 SSE 全量快照风暴。
+`BatchQueue.pump()` 只负责给 `pending` / `render-pending` 的 job 建 `active` + `AbortController` 并启动 `execute()`；真正的额度由 `runStage()` 的 `acquireSlot()` / `grantSlots()` 管理，排队者进 `slotWaiters`（组内 FIFO，`jobConcurrency` 不满足的跳过而不阻塞后续），取消时由 `enqueue()` 从队列摘除并归还已发放的额度。等待者带 `priority` 标记：已开工任务的后续阶段（渲染、`reacquireStageSlot()` 的 GPU 等锁恢复）先于新任务的转录发放，避免大批提交时所有转录等待者一次性入队、把渲染饿死在转录 40%（CPU-only 机器转录慢时最明显）；`grantSlots()` 先按入队顺序发 priority 组，再发普通组。GPU 转录把 `SerialGate.lock()` 的等待与执行拆开：先 `releaseStageSlot()`、`stage` 显示「等待 GPU 转录空闲」，拿到令牌才 `reacquireStageSlot()` 并置「离线语音转录（GPU 批处理）」，`finally` 一定 `unlock()`。渲染后翻译由 `runTranslationStage()` 走独立的 `ioWaiters` 池（容量 2），与计算槽互不影响。`active` / `controllers` 仍覆盖到 `execute()` 结束（含翻译），因此取消、编辑白名单、SSE 状态与 `load()` 的重启中断语义不变；大批任务排队不逐条 `update()`，避免 SSE 全量快照风暴。
 
 新批次和单任务草稿独立；未保存切换前确认。保存与渲染分离，模型/语言/后端/起点改变需要重新转录；处理中禁止编辑。输出用唯一文件名，旧片不覆盖。工作台载入当前预览，内部修改不自动写回队列。转录失败（无字幕）任务保存修改后仍留在编辑区，主按钮为「重新转录此任务」，保存和重转录在左侧连贯完成；重新转录与保存共用 `/api/jobs/:id/edit`，会一并写入当前编辑区设置（有草稿时按钮显示「保存并重新转录」），只有提交重新转录后才退出编辑区。
 

@@ -97,6 +97,8 @@ type Admission = {
   signal: AbortSignal;
   release: () => void;
   fail: () => void;
+  /** 同一任务已开工后的后续阶段（渲染、GPU 等锁后恢复），优先于新任务的转录准入。 */
+  priority: boolean;
 };
 /** 一个计算阶段当前是否持有计算槽；等待 GPU 令牌时会临时归还。 */
 type StageSlot = { held: boolean };
@@ -588,10 +590,10 @@ export class BatchQueue extends EventEmitter {
     return job;
   }
   /** 通用准入等待：取消时把自己从队列摘除，不占已发放的额度。 */
-  private enqueue(waiters: Admission[], job: Job, signal: AbortSignal) {
+  private enqueue(waiters: Admission[], job: Job, signal: AbortSignal, priority = false) {
     signal.throwIfAborted();
     return new Promise<void>((resolve, reject) => {
-      const entry: Admission = { job, signal, release: () => {}, fail: () => {} };
+      const entry: Admission = { job, signal, release: () => {}, fail: () => {}, priority };
       const cleanup = () => {
         const index = waiters.indexOf(entry);
         if (index >= 0) waiters.splice(index, 1);
@@ -613,7 +615,15 @@ export class BatchQueue extends EventEmitter {
     return this.running < MAX_COMPUTE_SLOTS && this.running < job.settings.jobConcurrency;
   }
   private grantSlots() {
-    for (const entry of [...this.slotWaiters]) {
+    // 大批量提交时所有新任务的转录等待者会一次性入队，若纯 FIFO，转录已完成任务的
+    // 渲染要等整批转录跑完才拿到槽；CPU-only 机器上转录很慢，看起来就是卡在转录 40%。
+    // 先按入队顺序发放后续阶段，再发放新任务的转录，让每个任务尽快走完整个流水线。
+    const waiting = [...this.slotWaiters];
+    const ordered = [
+      ...waiting.filter((entry) => entry.priority),
+      ...waiting.filter((entry) => !entry.priority),
+    ];
+    for (const entry of ordered) {
       if (this.running >= MAX_COMPUTE_SLOTS) break;
       if (this.running >= entry.job.settings.jobConcurrency) continue;
       this.running++;
@@ -624,14 +634,14 @@ export class BatchQueue extends EventEmitter {
     this.running--;
     this.grantSlots();
   }
-  private async acquireSlot(job: Job, signal: AbortSignal) {
+  private async acquireSlot(job: Job, signal: AbortSignal, priority = false) {
     signal.throwIfAborted();
     if (this.canGrantSlot(job)) {
       this.running++;
       return;
     }
     // 大批量排队不逐条 update()，避免 SSE 全量快照风暴；状态仍由 status/progress 表达。
-    await this.enqueue(this.slotWaiters, job, signal);
+    await this.enqueue(this.slotWaiters, job, signal, priority);
     try {
       signal.throwIfAborted();
     } catch (e) {
@@ -645,8 +655,9 @@ export class BatchQueue extends EventEmitter {
     job: Job,
     signal: AbortSignal,
     run: (slot: StageSlot) => Promise<T>,
+    priority = false,
   ): Promise<T> {
-    await this.acquireSlot(job, signal);
+    await this.acquireSlot(job, signal, priority);
     const slot: StageSlot = { held: true };
     try {
       return await run(slot);
@@ -664,7 +675,8 @@ export class BatchQueue extends EventEmitter {
   }
   private async reacquireStageSlot(job: Job, signal: AbortSignal, slot: StageSlot) {
     if (slot.held) return;
-    await this.acquireSlot(job, signal);
+    // 等锁期间归还过槽，恢复时同样按后续阶段优先，避免被新任务的转录插队。
+    await this.acquireSlot(job, signal, true);
     slot.held = true;
   }
   private grantTranslationSlots() {
@@ -748,8 +760,10 @@ export class BatchQueue extends EventEmitter {
         });
         return;
       }
+      // 转录已经结束，等渲染槽期间不能再显示「转录中 40%」。
+      this.update(job, { status: 'render-pending', stage: '字幕已就绪，等待渲染' });
     }
-    const renderMs = await this.runStage(job, signal, () => this.renderStage(job, signal));
+    const renderMs = await this.runStage(job, signal, () => this.renderStage(job, signal), true);
     signal.throwIfAborted();
     // 渲染完成后才读取开关：渲染期间通过任务行「需翻译」的临时修改在这里生效。
     const translate = job.settings.translateAfterRender;
