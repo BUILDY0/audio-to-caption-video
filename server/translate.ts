@@ -7,6 +7,7 @@ import {
   type TranslationLanguage,
 } from '../src/translation-languages';
 import { probeBaidu, translateWithBaidu } from './translate-baidu';
+import { probeBaiduDoc, translateWithBaiduDoc } from './translate-baidu-doc';
 import { probeBaiduDomain, translateWithBaiduDomain } from './translate-baidu-domain';
 import { probeBaiduLlm, translateWithBaiduLlm } from './translate-baidu-llm';
 import { probeDeepLUsage, translateWithDeepL } from './translate-deepl';
@@ -28,8 +29,17 @@ export const translators: Record<TranslationBackend, Translator> = {
   'local-llm': { id: 'local-llm', translate: translateWithLocalLlm },
   google: { id: 'google', translate: translateWithGoogle },
   baidu: { id: 'baidu', translate: translateWithBaidu },
-  'baidu-llm': { id: 'baidu-llm', translate: translateWithBaiduLlm },
+  // 两个大模型入口由后端 ID 决定模型，不再从 .env 选择 modelType。
+  'baidu-llm': {
+    id: 'baidu-llm',
+    translate: (texts, target, onProgress) => translateWithBaiduLlm(texts, target, onProgress, 'llm'),
+  },
+  'baidu-llm-nmt': {
+    id: 'baidu-llm-nmt',
+    translate: (texts, target, onProgress) => translateWithBaiduLlm(texts, target, onProgress, 'nmt'),
+  },
   'baidu-domain': { id: 'baidu-domain', translate: translateWithBaiduDomain },
+  'baidu-doc': { id: 'baidu-doc', translate: translateWithBaiduDoc },
 };
 export function getTranslator(id: TranslationBackend): Translator {
   const translator = translators[id];
@@ -38,14 +48,17 @@ export function getTranslator(id: TranslationBackend): Translator {
 }
 /** Backends are probed independently so one being offline never disables the others. */
 export async function probeTranslators(): Promise<TranslationBackendStatus[]> {
-  const [local, usage, google, baidu, baiduLlm, baiduDomain] = await Promise.all([
-    probeLocalLlm(),
-    probeDeepLUsage(),
-    probeGoogle(),
-    probeBaidu(),
-    probeBaiduLlm(),
-    probeBaiduDomain(),
-  ]);
+  const [local, usage, google, baidu, baiduLlm, baiduLlmNmt, baiduDomain, baiduDoc] =
+    await Promise.all([
+      probeLocalLlm(),
+      probeDeepLUsage(),
+      probeGoogle(),
+      probeBaidu(),
+      probeBaiduLlm('llm'),
+      probeBaiduLlm('nmt'),
+      probeBaiduDomain(),
+      probeBaiduDoc(),
+    ]);
   const configured = Boolean(process.env.ACV_DEEPL_API_KEY?.trim());
   const probes: Record<TranslationBackend, Omit<TranslationBackendStatus, 'id' | 'label'>> = {
     deepl: {
@@ -59,7 +72,9 @@ export async function probeTranslators(): Promise<TranslationBackendStatus[]> {
     google,
     baidu,
     'baidu-llm': baiduLlm,
+    'baidu-llm-nmt': baiduLlmNmt,
     'baidu-domain': baiduDomain,
+    'baidu-doc': baiduDoc,
   };
   return translationBackends.map(({ id, label }) => ({ id, label, ...probes[id] }));
 }

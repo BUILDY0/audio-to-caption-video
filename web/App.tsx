@@ -5,6 +5,7 @@ import { CaptionEditor } from './CaptionEditor';
 import { syncTimeline, type CaptionForms, type CaptionTab } from './caption-tools';
 import { parseCaptionFile } from './caption-files';
 import { TranslateDialog } from './TranslateDialog';
+import { QuickTranslateDialog, type QuickTranslateFile } from './QuickTranslateDialog';
 import { GroupMergeDialog } from './GroupMergeDialog';
 import { JobDetailDialog } from './JobDetailDialog';
 import { OperationProgress } from './OperationProgress';
@@ -132,6 +133,10 @@ export function App() {
     [translateCaptionMergeId, setTranslateCaptionMergeId] = useState<string | null>(null),
     [translateLang, setTranslateLang] = useState<string>(defaultForm.translateLanguage);
   const [detailJobId, setDetailJobId] = useState<string | null>(null);
+  const [quickTranslateOpen, setQuickTranslateOpen] = useState(false),
+    [quickBusy, setQuickBusy] = useState(false),
+    [quickResultText, setQuickResultText] = useState(''),
+    [quickResultFile, setQuickResultFile] = useState<QuickTranslateFile | null>(null);
   const [translateBackend, setTranslateBackend] = useState<TranslationBackend>(() => {
     try {
       const saved = localStorage.getItem('acv-translate-backend');
@@ -184,6 +189,14 @@ export function App() {
   const activeDraft = captionDraft?.jobId === editor?.jobId ? captionDraft : null;
   const activeTranslationDraft = translationDraft?.jobId === editor?.jobId ? translationDraft : null;
   const captionDialogOpen = Boolean(captionForm && editor && editing?.props);
+  /** 任一弹窗打开时隐藏悬浮入口，避免遮罩下的按钮抢焦点。 */
+  const dialogOpen =
+    captionDialogOpen ||
+    Boolean(translateTarget || translateTargetMerge || detailJob) ||
+    batchTranslateOpen ||
+    groupMergeOpen ||
+    captionGroupMergeOpen ||
+    quickTranslateOpen;
   const translationAvailable = Boolean(editing?.translation?.url && translationSaved);
   const captionForms: CaptionForms = {
     original: captionForm ?? [],
@@ -567,6 +580,65 @@ export function App() {
       inform(error instanceof Error ? error.message : String(error), true);
     } finally {
       setBusy(null);
+    }
+  }
+  async function submitQuickText(text: string) {
+    setQuickBusy(true);
+    setNotice(null);
+    setQuickResultText('');
+    setQuickResultFile(null);
+    try {
+      const result = await api<{ text: string }>('/api/quick-translate/text', {
+        text,
+        targetLanguage: translateLang,
+        backend: translateBackend,
+      });
+      setQuickResultText(result.text);
+      inform('快捷翻译完成，译文已在弹窗中展示。');
+    } catch (error) {
+      inform(error instanceof Error ? error.message : String(error), true);
+    } finally {
+      setQuickBusy(false);
+    }
+  }
+  async function submitQuickFile(file: File) {
+    setQuickBusy(true);
+    setNotice(null);
+    setQuickResultText('');
+    setQuickResultFile(null);
+    try {
+      const form = new FormData();
+      form.append('targetLanguage', translateLang);
+      form.append('backend', translateBackend);
+      form.append('file', file);
+      const response = await fetch('/api/quick-translate/file', {
+        method: 'POST',
+        body: form,
+        signal: AbortSignal.timeout(600000),
+      });
+      const json = (await response.json()) as {
+        error?: string;
+        name?: string;
+        url?: string;
+        text?: string;
+      };
+      if (!response.ok) throw new Error(json.error ?? '请求失败');
+      setQuickResultFile({ name: json.name!, url: json.url! });
+      setQuickResultText(json.text ?? '');
+      inform('译文文件已生成，可在弹窗中下载。');
+    } catch (error) {
+      inform(error instanceof Error ? error.message : String(error), true);
+    } finally {
+      setQuickBusy(false);
+    }
+  }
+  async function downloadQuickFile(url: string, name: string) {
+    if (!canSaveAs()) return fallbackDownload(url, name);
+    const outcome = await saveAs(url, name);
+    if (outcome === 'saved') inform('已另存为 ' + name);
+    else if (outcome === 'error') {
+      inform('另存为失败，已改用浏览器下载', true);
+      fallbackDownload(url, name);
     }
   }
   async function translateJob(job: Job) {
@@ -2619,16 +2691,7 @@ export function App() {
       {notice && (
         <div
           className={
-            'notification' +
-            (notice.error ? ' error' : '') +
-            (captionDialogOpen ||
-            translateTarget ||
-            detailJob ||
-            batchTranslateOpen ||
-            groupMergeOpen ||
-            captionGroupMergeOpen
-              ? ' with-dialog'
-              : '')
+            'notification' + (notice.error ? ' error' : '') + (dialogOpen ? ' with-dialog' : '')
           }
           role={notice.error ? 'alert' : 'status'}
         >
@@ -2637,6 +2700,16 @@ export function App() {
             关闭
           </button>
         </div>
+      )}
+      {!dialogOpen && (
+        <button
+          className={'button primary quick-translate-fab' + (notice ? ' with-notice' : '')}
+          aria-label="快捷翻译"
+          title="快捷翻译：输入文本或上传文档"
+          onClick={() => setQuickTranslateOpen(true)}
+        >
+          快捷翻译
+        </button>
       )}
       {captionDialogOpen && captionForm && editing?.props && (
         <CaptionEditor
@@ -2696,6 +2769,23 @@ export function App() {
             setTranslateCaptionMergeId(null);
             setBatchTranslateOpen(false);
           }}
+        />
+      )}
+      {quickTranslateOpen && (
+        <QuickTranslateDialog
+          language={translateLang}
+          onLanguage={setTranslateLang}
+          backend={translateBackend}
+          onBackend={selectTranslationBackend}
+          backends={translateBackends}
+          busy={quickBusy}
+          error={notice?.error ? notice.text : ''}
+          resultText={quickResultText}
+          resultFile={quickResultFile}
+          onSubmitText={(text) => void submitQuickText(text)}
+          onSubmitFile={(file) => void submitQuickFile(file)}
+          onDownload={(url, name) => void downloadQuickFile(url, name)}
+          onClose={() => setQuickTranslateOpen(false)}
         />
       )}
       {groupMergeOpen && (

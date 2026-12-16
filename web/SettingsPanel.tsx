@@ -561,7 +561,8 @@ export function SettingsPanel({
                 );
               })}
               <p className="help break-word">
-                百度三个后端的额度、已用字符量与余额需在控制台登录后查看（Cookie 登录态，本项目不代查、不保存登录凭据）。
+                不想创建任务，只想翻译一段文本或一个文档？用页面右下角固定的「快捷翻译」悬浮按钮。百度各后端的额度、已用字符量与余额需在控制台登录后查看（Cookie
+                登录态，本项目不代查、不保存登录凭据）。
                 <a
                   className="text-button"
                   href="https://fanyi-api.baidu.com/manage/overview"
@@ -605,13 +606,21 @@ export function SettingsPanel({
                 </p>
                 <p className="help break-word">
                   大模型文本翻译 https://fanyi-api.baidu.com/ait/api/aiTextTranslate 用
-                  ACV_BAIDU_TRANSLATE_API_KEY 作 Bearer 鉴权（未配置时回退 sign），仍需要 APPID；
-                  ACV_BAIDU_TRANSLATE_MODEL 默认 nmt（个人认证 100 万字符/月），llm 为 100
-                  万字符一次性测试额度；ACV_BAIDU_TRANSLATE_REFERENCE 可写风格指令（≤500 字符）。该接口 QPS 上限 10；用 API Key 时不需要密钥（appid+q+salt+密钥 的 sign 步骤只属于 sign 鉴权），但 ACV_BAIDU_TRANSLATE_APPID 仍是必填。
+                  ACV_BAIDU_TRANSLATE_API_KEY 作 Bearer 鉴权（未配置时回退 sign），仍需要 APPID。
+                  「百度大模型翻译（NMT）」与「百度大模型翻译（LLM）」是两个独立后端入口，模型由所选后端决定，不再用
+                  .env 选 modelType：nmt 为个人认证 100 万字符/月，llm 为 100 万字符一次性测试额度；
+                  ACV_BAIDU_TRANSLATE_REFERENCE 可写风格指令（≤500 字符）。该接口 QPS 上限 10；用 API Key 时不需要密钥（appid+q+salt+密钥 的 sign 步骤只属于 sign 鉴权），但 ACV_BAIDU_TRANSLATE_APPID 仍是必填。
                 </p>
                 <p className="help break-word">
                   领域文本翻译 https://fanyi-api.baidu.com/api/trans/vip/fieldtranslate 的签名多一段
                   domain（appid+q+salt+domain+密钥）；ACV_BAIDU_TRANSLATE_DOMAIN 默认 news，可选 it、finance、machinery、senimed、novel、academic、aerospace、wiki、news、law、contract，只支持中文 / 英语目标语种，每月 50 万免费字符、超出 69 元/百万字符、QPS=5。三个端点的额度与计费互不相通，字幕文本都会发送给百度。
+                </p>
+                <p className="help break-word">
+                  文档翻译 https://api.fanyi.baidu.com/doc/22 复用上面同一套 APPID / API Key
+                  （无 API Key 时用 ACV_BAIDU_TRANSLATE_SECRET 走 HMAC-SHA256 sign），但入参独立：ACV_BAIDU_DOC_MODEL_TYPE 默认 llm
+                  （一次性 50 万免费字符；nmt 为企业认证每月 50 万），ACV_BAIDU_DOC_POLL_INTERVAL
+                  默认 1000 毫秒（查询接口每秒限 5 次），ACV_BAIDU_DOC_REFERENCE 可写限制指令（&lt;1000
+                  字符）。异步提交后轮询并下载译文文件，TXT 逐行对齐、其它文档不解析。
                 </p>
                 <p className="help break-word">
                   额度、已用字符量与余额的查询入口在本页后端状态列表下方；控制台用 Cookie 登录态，本项目不代查、不保存登录凭据。

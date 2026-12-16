@@ -58,20 +58,26 @@ afterEach(() => {
     delete process.env[name];
 });
 
-describe('three baidu text translation backends', () => {
-  it('declares both new backends and accepts their SRT names', () => {
+describe('baidu text translation backends', () => {
+  it('declares independent llm/nmt/doc backends and accepts their SRT names', () => {
     expect(translationBackends.map((backend) => backend.id)).toEqual([
       'deepl',
       'local-llm',
       'google',
       'baidu',
       'baidu-llm',
+      'baidu-llm-nmt',
       'baidu-domain',
+      'baidu-doc',
     ]);
     expect(isTranslationBackend('baidu-llm')).toBe(true);
+    expect(isTranslationBackend('baidu-llm-nmt')).toBe(true);
     expect(isTranslationBackend('baidu-domain')).toBe(true);
+    expect(isTranslationBackend('baidu-doc')).toBe(true);
     expect(CAPTION_MERGE_NAME.test('a-captions-20261209-120000.zh.baidu-llm.srt')).toBe(true);
+    expect(CAPTION_MERGE_NAME.test('a-captions-20261209-120000.zh.baidu-llm-nmt.srt')).toBe(true);
     expect(CAPTION_MERGE_NAME.test('a-captions-20261209-120000.zh.baidu-domain.srt')).toBe(true);
+    expect(CAPTION_MERGE_NAME.test('a-captions-20261209-120000.zh.baidu-doc.srt')).toBe(true);
     expect(BAIDU_LLM_MAX_QPS).toBe(10);
     expect(BAIDU_DOMAIN_MAX_QPS).toBe(5);
   });
@@ -138,18 +144,24 @@ describe('大模型文本翻译 (API Key)', () => {
     expect(progress).toEqual([1]);
   });
 
-  it('honours model and reference, and rejects an overlong instruction', async () => {
+  it('takes the model from the backend argument, never from an env var', async () => {
     process.env.ACV_BAIDU_TRANSLATE_MODEL = 'llm';
     process.env.ACV_BAIDU_TRANSLATE_REFERENCE = '采用意译';
     const fetchMock = vi.fn(echo);
     vi.stubGlobal('fetch', fetchMock);
-    expect(await translateWithBaiduLlm(['Hello'], 'zh')).toEqual(['译:Hello']);
+    expect(await translateWithBaiduLlm(['Hello'], 'zh', undefined, 'nmt')).toEqual(['译:Hello']);
     expect(JSON.parse(fetchMock.mock.calls[0][1].body as string)).toMatchObject({
-      model_type: 'llm',
+      model_type: 'nmt',
       reference: '采用意译',
     });
+    expect(await translateWithBaiduLlm(['Hello'], 'zh', undefined, 'llm')).toEqual(['译:Hello']);
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body as string)).toMatchObject({
+      model_type: 'llm',
+    });
     process.env.ACV_BAIDU_TRANSLATE_REFERENCE = 'x'.repeat(501);
-    await expect(translateWithBaiduLlm(['Hello'], 'zh')).rejects.toThrow('500 字符');
+    await expect(translateWithBaiduLlm(['Hello'], 'zh', undefined, 'llm')).rejects.toThrow(
+      '500 字符',
+    );
   });
 
   it('merges rows the llm model split at punctuation without reordering cues', () => {
@@ -244,7 +256,7 @@ describe('大模型文本翻译 (API Key)', () => {
       'QPS 超限',
     );
     expect(() => alignBaidu({ error_code: '58004' }, ['A'], BAIDU_LLM_ERROR_HINTS)).toThrow(
-      'ACV_BAIDU_TRANSLATE_MODEL',
+      '大模型文本翻译只支持 llm 或 nmt',
     );
     expect(() => alignBaidu({ error_code: '54001' }, ['A'], BAIDU_LLM_ERROR_HINTS)).toThrow(
       'token 错误',
@@ -258,6 +270,7 @@ describe('大模型文本翻译 (API Key)', () => {
     expect(status.available).toBe(true);
     expect(status.reason).toContain('nmt');
     expect(status.reason).toContain('100 万');
+    expect((await probeBaiduLlm('llm')).reason).toContain('llm');
     expect((fetchMock.mock.calls[0][0] as string)).toBe(BAIDU_LLM_ENDPOINT);
     expect(qOf(fetchMock.mock.calls[0][1].body)).toBe('Hello');
     vi.stubGlobal('fetch', vi.fn(async () => reply({ error_code: '54001' })));

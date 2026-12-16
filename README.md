@@ -97,7 +97,8 @@ npm run server
 - 任务行新增「翻译」耗时：服务端在生成译文字幕时按任务记录 `job.translationMs`（手动、批量与渲染后调度翻译共用，只保留最近一次成功生成的值），随 SSE 推送；「总耗时」= 转录 + 渲染 + 翻译，不含排队和人工校对。旧任务未记录耗时时显示占位符。
 - 任务栏「批量操作」（batch bar）下拉切换四个场景，默认「任务调度」：「任务调度」支持取消所有任务、开始所有任务、取消选中任务、开始选中任务、删除选中任务；「翻译」批量翻译选中任务的字幕；「合并视频」沿用选中顺序合并与分组合并，可同时生成对应合并字幕；「合并字幕」按成片实测时长偏移时间轴，也可从已有「合并成片」反向生成。四个场景各维护一份**独立**的选中列表（任务调度 / 翻译 / 合并视频 / 合并字幕），切换场景、勾选、清空选择与全选都不会影响其它场景；删除任务时只从四份列表里剔除被删的 id。标题左侧新增三态全选框：点击勾选**当前筛选 / 搜索后列表**里本场景的全部可选任务（合并视频只勾有 `job.output` 的，翻译与合并字幕只勾有字幕的），再点一次只取消这些项；列表外的已选项保留，有序选择按列表顺序追加，半选状态用 `indeterminate` 表示。每类合成产物有自己的结果 bar，只有该类产物存在时才出现，并在 bar 上带一个「一键删除」（见下）。
 - 合并、翻译、分组合并等**非 job 级**操作期间，弹窗与批量操作栏给出进度反馈：服务端通过 `/api/batch/status` 的独立轻量 SSE 事件 `operations`（几十字节，不重复推送约 1MB 的任务快照；连接首帧的全量快照也带 `operations`）上报 `done/total`、当前阶段与起始时间，`done` 按已处理项计数并叠加项内细分（可为小数）——翻译后端每完成一批字幕、合并每完成一段 ffprobe 或译文字幕都会推进，所以第一项还在跑时进度条也会动；前端显示进度条、百分比、当前阶段和每秒刷新的已用时，弹窗禁用期间也能知道进行到哪一步。单项失败同样计入已处理项，不中断整批；确实没有细分阶段的等待用带流动条纹的不确定进度条，不伪造百分比。进度只存内存，请求结束即清除。
-- 任务行「翻译」把已生成字幕逐段保持时间轴译成目标语言，另存为 `out/<stem>.<语言>.<后端>.srt` 并在任务行以 `SRT(<语言简写>)` 入口下载；**不改原字幕、画面字幕和成片**。一个任务只关联一份译文字幕（不区分本地与联网后端），以新生成的为准；脱离关联的译文 SRT 在退出程序时由清理脚本按引用回收。「设置 → 翻译」（位于「渲染」之后）配置目标语言与后端，也可在任务行点「翻译」弹出的弹窗里临时切换（保存在本机浏览器）：DeepL 在线翻译需 `ACV_DEEPL_API_KEY`（免费端点 `api-free.deepl.com`），字幕文本会发送给第三方；本地 LLM 走 OpenAI 兼容端点（默认 `http://127.0.0.1:11434/v1/chat/completions`、模型 `qwen3:4b-instruct-2507-q4_K_M`），可用 `ACV_LOCAL_LLM_URL` / `ACV_LOCAL_LLM_MODEL` / `ACV_LOCAL_LLM_API_KEY` / `ACV_TRANSLATE_GLOSSARY` 配置（Qwen3 默认自动加 `/no_think` 关闭思考模式以提速，可用 `ACV_LOCAL_LLM_NO_THINK=0` 关闭该行为），带前后文与术语表、文本不出网；谷歌翻译后端无需配置即用非公开免费端点 `translate.googleapis.com/translate_a/single`（可能限流），配置 `ACV_GOOGLE_TRANSLATE_API_KEY` 后改走官方 Cloud Translation v2（按送入字符计费，每月前 50 万字符免费，超出约 $20 / 百万字符），两种分支都会把字幕文本发送给 Google，译文文件名带 `google` 后缀；百度翻译后端走通用翻译 API `fanyi-api.baidu.com/api/trans/vip/translate`（中国内地可直连），需在 `.env.local` 写入 `ACV_BAIDU_TRANSLATE_APPID` / `ACV_BAIDU_TRANSLATE_SECRET`，服务端按 `appid+q+salt+密钥` 生成 MD5 签名、源语言自动检测，标准版 QPS=1，认证为高级版/尊享版后可用 `ACV_BAIDU_TRANSLATE_QPS` 设为 10 / 100；单次 `q` 不超过 6000 bytes，按 25 段 / 5000 bytes 分批并节流，标准版仅开放 28 种常见语种（土耳其语、印尼语、乌克兰语等需尊享版），字幕文本会发送给百度，译文文件名带 `baidu` 后缀；百度三个文本翻译接口都已接入为独立后端：大模型文本翻译（`ait/api/aiTextTranslate`，用 `ACV_BAIDU_TRANSLATE_API_KEY` 作 Bearer 鉴权、未配置时回退 sign，仍需要 APPID，`ACV_BAIDU_TRANSLATE_MODEL` 默认 nmt 保住每月 100 万字符、llm 为 100 万一次性测试额度，`ACV_BAIDU_TRANSLATE_REFERENCE` 可写风格指令，QPS 上限 10）与领域文本翻译（`api/trans/vip/fieldtranslate`，签名多一段 domain，`ACV_BAIDU_TRANSLATE_DOMAIN` 默认 news、11 个领域，只支持中文/英语目标语种，每月 50 万免费字符、超出 69 元/百万字符、QPS=5），三者额度与计费互不相通，译文文件名分别带 `baidu-llm` / `baidu-domain` 后缀；额度、已用字符量与余额可在「设置 → 翻译 → 百度翻译配置」点控制台总览链接（`https://fanyi-api.baidu.com/manage/overview`）自行登录查看（控制台需 Cookie 登录态，服务端不代查）。后端下拉由 `src/translation-languages.ts` 的元数据驱动，设置页与翻译弹窗同步可选。凭据写在项目根目录 `.env.local` 或 `.env`，服务启动时由 Node 22 内置 `process.loadEnvFile` 读取，均被 `.gitignore` 排除；译文可用校对弹窗「导入 SRT」人工复核。
+- 任务行「翻译」把已生成字幕逐段保持时间轴译成目标语言，另存为 `out/<stem>.<语言>.<后端>.srt` 并在任务行以 `SRT(<语言简写>)` 入口下载；**不改原字幕、画面字幕和成片**。一个任务只关联一份译文字幕（不区分本地与联网后端），以新生成的为准；脱离关联的译文 SRT 在退出程序时由清理脚本按引用回收。「设置 → 翻译」（位于「渲染」之后）配置目标语言与后端，也可在任务行点「翻译」弹出的弹窗里临时切换（保存在本机浏览器）：DeepL 在线翻译需 `ACV_DEEPL_API_KEY`（免费端点 `api-free.deepl.com`），字幕文本会发送给第三方；本地 LLM 走 OpenAI 兼容端点（默认 `http://127.0.0.1:11434/v1/chat/completions`、模型 `qwen3:4b-instruct-2507-q4_K_M`），可用 `ACV_LOCAL_LLM_URL` / `ACV_LOCAL_LLM_MODEL` / `ACV_LOCAL_LLM_API_KEY` / `ACV_TRANSLATE_GLOSSARY` 配置（Qwen3 默认自动加 `/no_think` 关闭思考模式以提速，可用 `ACV_LOCAL_LLM_NO_THINK=0` 关闭该行为），带前后文与术语表、文本不出网；谷歌翻译后端无需配置即用非公开免费端点 `translate.googleapis.com/translate_a/single`（可能限流），配置 `ACV_GOOGLE_TRANSLATE_API_KEY` 后改走官方 Cloud Translation v2（按送入字符计费，每月前 50 万字符免费，超出约 $20 / 百万字符），两种分支都会把字幕文本发送给 Google，译文文件名带 `google` 后缀；百度翻译后端走通用翻译 API `fanyi-api.baidu.com/api/trans/vip/translate`（中国内地可直连），需在 `.env.local` 写入 `ACV_BAIDU_TRANSLATE_APPID` / `ACV_BAIDU_TRANSLATE_SECRET`，服务端按 `appid+q+salt+密钥` 生成 MD5 签名、源语言自动检测，标准版 QPS=1，认证为高级版/尊享版后可用 `ACV_BAIDU_TRANSLATE_QPS` 设为 10 / 100；单次 `q` 不超过 6000 bytes，按 25 段 / 5000 bytes 分批并节流，标准版仅开放 28 种常见语种（土耳其语、印尼语、乌克兰语等需尊享版），字幕文本会发送给百度，译文文件名带 `baidu` 后缀；百度四个文本翻译入口都已接入为独立后端：大模型文本翻译（`ait/api/aiTextTranslate`，用 `ACV_BAIDU_TRANSLATE_API_KEY` 作 Bearer 鉴权、未配置时回退 sign，仍需要 APPID，`ACV_BAIDU_TRANSLATE_REFERENCE` 可写风格指令，QPS 上限 10）拆成「百度大模型翻译（NMT）」（`baidu-llm-nmt`，个人认证 100 万字符/月）与「百度大模型翻译（LLM）」（`baidu-llm`，100 万字符一次性测试额度）两个入口，模型由所选后端决定、不再用 .env 选 modelType；领域文本翻译（`api/trans/vip/fieldtranslate`，签名多一段 domain，`ACV_BAIDU_TRANSLATE_DOMAIN` 默认 news、11 个领域，只支持中文/英语目标语种，每月 50 万免费字符、超出 69 元/百万字符、QPS=5）；另有「百度文档翻译」（`baidu-doc`，`api.fanyi.baidu.com/doc/22`）复用同一套百度账号凭据、仅用独立的 `ACV_BAIDU_DOC_MODEL_TYPE` / `ACV_BAIDU_DOC_POLL_INTERVAL` / `ACV_BAIDU_DOC_REFERENCE` 入参，异步提交后轮询下载译文文件并按行对齐；各端点额度与计费互不相通，译文文件名带对应后端后缀（`baidu-llm` / `baidu-llm-nmt` / `baidu-domain` / `baidu-doc`）；额度、已用字符量与余额可在「设置 → 翻译 → 百度翻译配置」点控制台总览链接（`https://fanyi-api.baidu.com/manage/overview`）自行登录查看（控制台需 Cookie 登录态，服务端不代查）。后端下拉由 `src/translation-languages.ts` 的元数据驱动，设置页与翻译弹窗同步可选。凭据写在项目根目录 `.env.local` 或 `.env`，服务启动时由 Node 22 内置 `process.loadEnvFile` 读取，均被 `.gitignore` 排除；译文可用校对弹窗「导入 SRT」人工复核。
+- 页面右下角固定的「快捷翻译」悬浮按钮（弹窗打开时隐藏、有通知条时自动上移）不创建任务、不改任何 job 状态：可选「输入文本」（多行文本逐行翻译、保留空行与行数，结果只在弹窗展示）或「上传文件」（格式与百度文档翻译一致：doc/docx/xls/xlsx/ppt/pptx/xml/html/htm/txt/pdf）。TXT 纯文本文件按行对齐、与 SRT 翻译规则一致，可选任意翻译后端并输出纯文本译文文件；非纯文本文件固定使用 `baidu-doc`，回执文件不做任何解析（本项目没有 docx/pdf 解析器），仅提供本地下载。两类请求分别是 `POST /api/quick-translate/text`（JSON）与 `POST /api/quick-translate/file`（multipart），产物落在 `out/` 供本地下载、不关联任务，退出程序时由清理脚本按引用回收。
 - 工作台预览新增「翻译字幕预览」勾选框：**只看资源、不看任务状态**。当前任务有关联译文 SRT、预览所需的音频与时长已就绪，且该 SRT 能读取并解析（时间轴有序、不重叠、不超出音频时长）时即可勾选，勾选后画面底部按播放时间轴显示当前译文，取消勾选即隐藏；待渲染 / 等待渲染等未完成状态同样可预览。加载中显示「译文字幕加载中…」，读取或解析失败才显示具体原因并禁用勾选。译文只在 GUI 叠加显示，不进入 `VideoProps`、不改变画面字幕与成片。
 - 「渲染后翻译」是新批次左栏 actions-bar 的复选框，选中后写入任务设置 `settings.translateAfterRender`；目标语言与后端由「设置 → 翻译」随批次提交。开启后译文生成是 **job 调度的最后一步**（`rendering → translating → done`），走独立 I/O 准入池（容量 2），不占 `pump()` 的计算槽、不受任务并发约束，因此在线翻译等待期间其它任务仍可继续转录/渲染；生成过程中取消任务会在该步结束后落到取消态。任务渲染完成前（排队、转录、待校对、待渲染、渲染中）任务行会出现「需翻译」开关，通过 `/api/jobs/:id/translate-after-render` 临时修改这一渲染后动作，`execute()` 在渲染结束后才读取最新值；翻译开始后与已完成/失败/取消的任务都不再显示。自动翻译失败只写处理提示，不把已生成的成片打回失败态；任务行「翻译」按钮、批量翻译、合并后翻译仍是**独立任务**，不进 `pump()` 队列、不改 `Job.status`。
 - 「合并视频」在任务栏选中至少 2 个**已生成成片**（数量不设上限），按选中先后编号（可用 ↑↓ 调整顺序）后一键合并；「分组合并选中视频」打开弹窗，顶部「当前资源池」按选中顺序列出全部视频文件名（可一键复制），并实时标注当前正则匹配到的分组 key、未匹配舍弃项与命中的排序 token，方便对照命名规律写正则；填写「分组依据正则」与「排序 token」：逐个视频文件名跑正则，有捕获组取索引 1、否则取索引 0 的串作分组 key，同 key 一组，未匹配的舍弃；token 用英文逗号分隔，都命中时按 token 数组索引排序、命中优先于未命中、都没命中保持默认顺序，产物以组内排序第一的文件名生成。表格预览「分组 | 合并产物文件名 | 视频列表（按顺序展示）」，确定后按组创建合并任务，结果在「合并成片」中下载并可展开视频列表：服务端用 Remotion 随包 ffmpeg 的 concat demuxer 做 `-c copy` 无损拼接，不重编码、不重新渲染，生成新的 `out/<第一段视频名>-merge-<时间>.mp4` 并在「合并成片」中下载，原视频不变。合并前用 ffprobe 校验各段编码/分辨率/帧率/音频布局一致，不一致会明确报错而不是产出花屏文件；记录存于 `.data/merges.json`，合并成片可在界面删除，也受清理脚本按引用保护。
@@ -168,19 +169,30 @@ git push
 
 凭据与可选参数写在项目根 `.env.local`（或 `.env`），服务启动时由 Node 22 内置 `process.loadEnvFile` 按 `.env.local` → `.env` 顺序加载，**已存在的进程环境变量优先**，改完需重启服务。两个文件均被 `.gitignore` 排除：本机可在文件里写注释备忘，仓库内以本节为准。字符串配置统一 `.trim()`，空串等同未配置。
 
-### 百度翻译（三个文本翻译后端）
+### 百度翻译（文本翻译后端）
 
 | 变量 | 默认值 | 作用 |
 | --- | --- | --- |
-| `ACV_BAIDU_TRANSLATE_APPID` | 无（必填） | 三个端点共用；管理控制台 → 开发者信息 |
-| `ACV_BAIDU_TRANSLATE_API_KEY` | 空 | `baidu-llm` 的 Bearer 鉴权；控制台 → API Key 管理 |
-| `ACV_BAIDU_TRANSLATE_SECRET` | 空 | sign 密钥；`baidu` / `baidu-domain` 必需，`baidu-llm` 无 API Key 时回退用 |
-| `ACV_BAIDU_TRANSLATE_QPS` | `1` | 按端点封顶：`baidu` ≤100、`baidu-llm` ≤10、`baidu-domain` ≤5；非法值回落 1 |
-| `ACV_BAIDU_TRANSLATE_MODEL` | `nmt` | `baidu-llm`：`nmt` 为个人认证 100 万字符/月、`llm` 为 100 万字符一次性测试额度，其它值按 nmt |
-| `ACV_BAIDU_TRANSLATE_REFERENCE` | 空 | 可填写对翻译结果的要求，如“使用学术风格来翻译”，翻译指令 ≤500 字符，仅 `MODEL=llm` 时有意义，超长直接报错 |
+| `ACV_BAIDU_TRANSLATE_APPID` | 无（必填） | 三个文本端点共用；管理控制台 → 开发者信息 |
+| `ACV_BAIDU_TRANSLATE_API_KEY` | 空 | `baidu-llm` / `baidu-llm-nmt` 的 Bearer 鉴权；控制台 → API Key 管理 |
+| `ACV_BAIDU_TRANSLATE_SECRET` | 空 | sign 密钥；`baidu` / `baidu-domain` 必需，两个大模型入口无 API Key 时回退用 |
+| `ACV_BAIDU_TRANSLATE_QPS` | `1` | 按端点封顶：`baidu` ≤100、`baidu-llm` / `baidu-llm-nmt` ≤10、`baidu-domain` ≤5；非法值回落 1 |
+| `ACV_BAIDU_TRANSLATE_REFERENCE` | 空 | 可填写对翻译结果的要求，如“使用学术风格来翻译”，翻译指令 ≤500 字符，超长直接报错 |
 | `ACV_BAIDU_TRANSLATE_DOMAIN` | `news` | `baidu-domain` 领域，可选 it / finance / machinery / senimed / novel / academic / aerospace / wiki / news / law / contract；非法值会列出可选值 |
 
-三个端点的额度、单价与 QPS 互不相通；额度、已用字符量与余额需登录 [百度翻译控制台总览](https://fanyi-api.baidu.com/manage/overview) 查看（Cookie 登录态，服务端不代查），「设置 → 翻译」后端状态列表下方与翻译弹窗也有入口。`baidu-domain` 只支持中文 / 英语目标语种。
+`baidu-llm`（LLM，100 万字符一次性测试额度）与 `baidu-llm-nmt`（NMT，个人认证 100 万字符/月）共用凭据但**模型由所选后端决定**，不再读取 `ACV_BAIDU_TRANSLATE_MODEL`。文本端点之间额度、单价与 QPS 互不相通；额度、已用字符量与余额需登录 [百度翻译控制台总览](https://fanyi-api.baidu.com/manage/overview) 查看（Cookie 登录态，服务端不代查），「设置 → 翻译」后端状态列表下方与翻译弹窗也有入口。`baidu-domain` 只支持中文 / 英语目标语种。
+
+### 百度文档翻译（独立入参）
+
+[接入文档](https://api.fanyi.baidu.com/doc/22) / [产品定价](https://api.fanyi.baidu.com/product/152)。`baidu-doc` 后端**复用上表同一个百度账号的凭据**（`ACV_BAIDU_TRANSLATE_APPID` + `ACV_BAIDU_TRANSLATE_API_KEY`，无 API Key 时用 `ACV_BAIDU_TRANSLATE_SECRET` 走 `HMAC-SHA256(appid + timestamp + 原始 body, 密钥)` 生成 `X-Sign`），须先在控制台开通文档翻译服务；独立的只有文档翻译特有的入参：
+
+| 变量 | 默认值 | 作用 |
+| --- | --- | --- |
+| `ACV_BAIDU_DOC_MODEL_TYPE` | `llm` | `input.modelType`；`llm` 一次性 50 万免费字符、`nmt` 企业认证每月 50 万；不受 `ACV_BAIDU_TRANSLATE_MODEL` 影响（该变量已移除） |
+| `ACV_BAIDU_DOC_POLL_INTERVAL` | `1000` | 查询翻译进度的间隔（毫秒，下限 200）；查询接口免费但每秒限 5 次，官方建议大文件 10 秒一次 |
+| `ACV_BAIDU_DOC_REFERENCE` | 空 | `input.reference` 限制指令，须 <1000 字符 |
+
+提交 `createjob/trans` 后按 `query/trans` 轮询，`status=1` 时从 `fileSrcUrl` 下载译文文件；TXT 逐行严格对齐，行数不符直接取消另存。查询记录 3 小时有效，`input.content` 上限 50M。
 
 ### 其它翻译后端
 

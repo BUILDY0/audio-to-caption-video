@@ -56,10 +56,17 @@ export const translationBackends = [
   },
   {
     id: 'baidu-llm',
-    label: '百度大模型翻译',
-    short: '百度大模型',
-    hint: '大模型文本翻译 API 需 ACV_BAIDU_TRANSLATE_APPID 与 ACV_BAIDU_TRANSLATE_API_KEY（也兼容 sign，此时才需密钥）；ACV_BAIDU_TRANSLATE_MODEL 默认 nmt（个人认证 100 万字符/月），llm 为 100 万一次性测试额度；ACV_BAIDU_TRANSLATE_REFERENCE 可定制风格。QPS 上限 10，字幕文本会发送给百度。',
-    privacy: '使用百度大模型文本翻译，字幕文本会发送给百度；',
+    label: '百度大模型翻译（LLM）',
+    short: '百度大模型LLM',
+    hint: '大模型文本翻译 API 固定 llm 模型，需 ACV_BAIDU_TRANSLATE_APPID 与 ACV_BAIDU_TRANSLATE_API_KEY（也兼容 sign，此时才需密钥）；100 万字符一次性测试额度；ACV_BAIDU_TRANSLATE_REFERENCE 可定制风格。QPS 上限 10，字幕文本会发送给百度。',
+    privacy: '使用百度大模型文本翻译（LLM），字幕文本会发送给百度；',
+  },
+  {
+    id: 'baidu-llm-nmt',
+    label: '百度大模型翻译（NMT）',
+    short: '百度大模型NMT',
+    hint: '大模型文本翻译 API 固定 nmt 模型，凭据与 LLM 入口相同；个人认证 100 万字符/月；ACV_BAIDU_TRANSLATE_REFERENCE 可定制风格。QPS 上限 10，字幕文本会发送给百度。',
+    privacy: '使用百度大模型文本翻译（NMT），字幕文本会发送给百度；',
   },
   {
     id: 'baidu-domain',
@@ -67,6 +74,13 @@ export const translationBackends = [
     short: '百度领域',
     hint: '领域文本翻译 API 需 APPID / 密钥与 ACV_BAIDU_TRANSLATE_DOMAIN（11 个领域，默认 news）；只支持中文 / 英语目标语种，每月 50 万免费字符、超出 69 元/百万字符、QPS=5。字幕文本会发送给百度。',
     privacy: '使用百度领域文本翻译，字幕文本会发送给百度；',
+  },
+  {
+    id: 'baidu-doc',
+    label: '百度文档翻译',
+    short: '百度文档',
+    hint: '文档翻译 API 复用 ACV_BAIDU_TRANSLATE_APPID / ACV_BAIDU_TRANSLATE_API_KEY（或 ACV_BAIDU_TRANSLATE_SECRET 走 sign），但入参独立：ACV_BAIDU_DOC_MODEL_TYPE 默认 llm、ACV_BAIDU_DOC_POLL_INTERVAL 默认 1000 毫秒；异步提交后轮询下载译文文件并按行对齐，字幕文本会发送给百度。',
+    privacy: '使用百度文档翻译，字幕文本会发送给百度；',
   },
 ] as const;
 export type TranslationBackend = (typeof translationBackends)[number]['id'];
@@ -103,6 +117,22 @@ export function googleLanguage(code: TranslationLanguage) {
 export function baiduLanguage(code: TranslationLanguage) {
   return translationLanguages.find((language) => language.code === code)!.baidu;
 }
+/** 百度文档翻译支持的格式：快捷翻译上传入口与服务端白名单共用同一份清单。 */
+export const documentFormats = [
+  'doc',
+  'docx',
+  'xls',
+  'xlsx',
+  'ppt',
+  'pptx',
+  'xml',
+  'html',
+  'htm',
+  'txt',
+  'pdf',
+] as const;
+export type DocumentFormat = (typeof documentFormats)[number];
+export const documentTextFormat: DocumentFormat = 'txt';
 /** Used by operation labels so adding a backend never prints another backend's name. */
 export function translationBackendShort(id: string) {
   return translationBackends.find((backend) => backend.id === id)?.short ?? id;

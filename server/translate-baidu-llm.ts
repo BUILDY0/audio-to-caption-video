@@ -21,7 +21,7 @@ const MISSING_CONFIG =
   '未配置 ACV_BAIDU_TRANSLATE_APPID，或 ACV_BAIDU_TRANSLATE_API_KEY / ACV_BAIDU_TRANSLATE_SECRET（二选一），请在 .env.local 中设置后重启服务';
 export const BAIDU_LLM_ERROR_HINTS: Record<string, string> = {
   '54001': '签名错误或 token 错误，请检查 ACV_BAIDU_TRANSLATE_API_KEY / ACV_BAIDU_TRANSLATE_SECRET',
-  '58004': '模型参数错误，ACV_BAIDU_TRANSLATE_MODEL 只能是 llm 或 nmt',
+  '58004': '模型参数错误，大模型文本翻译只支持 llm 或 nmt',
   '59002': '翻译指令过长，ACV_BAIDU_TRANSLATE_REFERENCE 上限 500 字符',
   '59003': '请求文本过长，q 上限 6000 字符',
   '59004': 'QPS 超限：大模型文本翻译接口上限 10，请降低 ACV_BAIDU_TRANSLATE_QPS',
@@ -30,23 +30,24 @@ export const BAIDU_LLM_ERROR_HINTS: Record<string, string> = {
   '59007': 'ignore_tags 长度超限',
 };
 
+export type BaiduLlmModel = 'llm' | 'nmt';
 export type BaiduLlmConfig = {
   appid: string;
   apiKey: string;
   secret: string;
-  model: 'llm' | 'nmt';
+  model: BaiduLlmModel;
   reference: string;
   qps: number;
 };
 
-/** `nmt` keeps the monthly 100万免费字符; `llm` spends the one-off 100万测试额度. */
-export function baiduLlmConfig(): BaiduLlmConfig {
+/** The model is chosen by the selected backend, never by an env var. `nmt` keeps the monthly 100万免费字符; `llm` spends the one-off 100万测试额度. */
+export function baiduLlmConfig(model: BaiduLlmModel = 'nmt'): BaiduLlmConfig {
   const qps = Number(process.env.ACV_BAIDU_TRANSLATE_QPS);
   return {
     appid: process.env.ACV_BAIDU_TRANSLATE_APPID?.trim() || '',
     apiKey: process.env.ACV_BAIDU_TRANSLATE_API_KEY?.trim() || '',
     secret: process.env.ACV_BAIDU_TRANSLATE_SECRET?.trim() || '',
-    model: process.env.ACV_BAIDU_TRANSLATE_MODEL?.trim() === 'llm' ? 'llm' : 'nmt',
+    model,
     reference: process.env.ACV_BAIDU_TRANSLATE_REFERENCE?.trim() || '',
     qps: Number.isFinite(qps) && qps > 0 ? Math.floor(qps) : 1,
   };
@@ -160,8 +161,9 @@ export async function translateWithBaiduLlm(
   texts: string[],
   target: TranslationLanguage,
   onProgress?: (ratio: number) => void,
+  model: BaiduLlmModel = 'nmt',
 ): Promise<string[]> {
-  const config = baiduLlmConfig();
+  const config = baiduLlmConfig(model);
   if (!texts.length) return [];
   const problem = missing(config);
   if (problem) throw new BaiduError(problem);
@@ -175,8 +177,10 @@ export async function translateWithBaiduLlm(
   );
 }
 
-export async function probeBaiduLlm(): Promise<{ available: boolean; reason: string }> {
-  const config = baiduLlmConfig();
+export async function probeBaiduLlm(
+  model: BaiduLlmModel = 'nmt',
+): Promise<{ available: boolean; reason: string }> {
+  const config = baiduLlmConfig(model);
   const { endpoint, headers, bodyFor } = options(config, 'zh');
   const quota =
     config.model === 'nmt' ? '个人认证 100 万字符/月' : '100 万字符一次性测试额度';

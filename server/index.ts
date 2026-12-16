@@ -2,7 +2,7 @@ import Fastify from 'fastify';
 import multipart from '@fastify/multipart';
 import fastifyStatic from '@fastify/static';
 import path from 'node:path';
-import { access } from 'node:fs/promises';
+import { access, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { ROOT, UPLOADS, PRESETS, OUT, initPaths } from './paths';
@@ -12,13 +12,26 @@ import { batchQueue } from './batch';
 import { mergeManager, type MergeRecord } from './merge';
 import { captionMergeManager, type CaptionMergeRecord } from './caption-merge';
 import { operationProgress } from './operations';
-import { probeTranslators } from './translate';
+import { getTranslator, probeTranslators } from './translate';
+import {
+  BAIDU_DOC_MAX_CONTENT_BYTES,
+  baiduDocFormatOf,
+  translateDocument,
+} from './translate-baidu-doc';
+import { MAX_QUICK_TEXT_CHARS, quickFileName, translateQuickText } from './quick-translate';
 import { studioManager } from './studio';
 import { modelManager } from './models/manager';
 import { gpuAdapter } from './asr/router';
 import { ensureDemo } from './demo';
 import { videoPropsSchema, formSchema } from '../src/schema';
-import { translationBackendIds, translationBackendShort } from '../src/translation-languages';
+import {
+  isTranslationBackend,
+  isTranslationLanguage,
+  translationBackendIds,
+  translationBackendShort,
+  type TranslationBackend,
+  type TranslationLanguage,
+} from '../src/translation-languages';
 import { getWhisperExecutablePath } from './asr/whisper-cpp';
 import { WHISPER_HOME } from './paths';
 import { WHISPER_VERSION } from './asr/whisper-cpp';
@@ -64,6 +77,11 @@ const captionMergeSchema = z.object({
 const captionMergeGroupsSchema = z.object({
   groups: z.array(mergeIds).min(1),
   translate: translateOption.optional(),
+});
+const quickTextSchema = z.object({
+  text: z.string().min(1).max(MAX_QUICK_TEXT_CHARS),
+  targetLanguage: z.string().max(20),
+  backend: z.enum(translationBackendIds).default('deepl'),
 });
 export async function buildApp() {
   // Node 22 loads local credentials without a dependency; existing env vars take precedence.
@@ -355,6 +373,62 @@ export async function buildApp() {
     return batchQueue.saveTranslation((req.params as { id: string }).id, lines);
   });
   app.get('/api/translate/backends', async () => ({ backends: await probeTranslators() }));
+  /** 快捷翻译：把非空行逐行交给选中的后端，再按原位置回填，保持行数与空行。 */
+  const quickTranslate = (
+    texts: string[],
+    target: TranslationLanguage,
+    backend: TranslationBackend,
+  ) => getTranslator(backend).translate(texts, target);
+  app.post('/api/quick-translate/text', async (req) => {
+    const { text, targetLanguage, backend } = quickTextSchema.parse(req.body);
+    if (!isTranslationLanguage(targetLanguage)) throw new Error('不支持的翻译目标语言');
+    return {
+      text: await translateQuickText(text, targetLanguage, backend, quickTranslate),
+    };
+  });
+  // TXT 与 SRT 翻译一致：逐行对齐、可选后端、输出纯文本文件；其它文档固定 baidu-doc，译文不解析直接下载。
+  app.post('/api/quick-translate/file', async (req) => {
+    let targetLanguage = '';
+    let backend: TranslationBackend = 'deepl';
+    let filename = '';
+    let buffer: Buffer | null = null;
+    for await (const part of req.parts()) {
+      if (part.type === 'field') {
+        if (part.fieldname === 'targetLanguage') targetLanguage = String(part.value);
+        if (part.fieldname === 'backend' && isTranslationBackend(String(part.value)))
+          backend = String(part.value) as TranslationBackend;
+      } else if (part.type === 'file' && part.fieldname === 'file') {
+        filename = part.filename;
+        buffer = await part.toBuffer();
+      }
+    }
+    if (!buffer || !filename) throw new Error('没有收到文件');
+    if (!isTranslationLanguage(targetLanguage)) throw new Error('不支持的翻译目标语言');
+    const format = baiduDocFormatOf(filename);
+    if (!format)
+      throw new Error('仅支持 doc/docx/xls/xlsx/ppt/pptx/xml/html/htm/txt/pdf 文件');
+    if (buffer.byteLength > BAIDU_DOC_MAX_CONTENT_BYTES) throw new Error('文档超过 50M 上限');
+    let content: Buffer;
+    let text: string | undefined;
+    let effectiveBackend: TranslationBackend = backend;
+    let outFormat = format;
+    if (format === 'txt') {
+      text = await translateQuickText(buffer.toString('utf8'), targetLanguage, backend, quickTranslate);
+      content = Buffer.from(text, 'utf8');
+    } else {
+      effectiveBackend = 'baidu-doc';
+      const result = await translateDocument(filename, buffer, targetLanguage);
+      content = result.buffer;
+      outFormat = result.format;
+    }
+    const name = quickFileName(targetLanguage, effectiveBackend, outFormat);
+    await writeFile(path.join(OUT, name), content);
+    return {
+      name,
+      url: '/outputs/' + encodeURIComponent(name),
+      ...(text === undefined ? {} : { text }),
+    };
+  });
   app.post('/api/jobs/:id/translate', async (req) => {
     const { targetLanguage, backend } = z
       .object({

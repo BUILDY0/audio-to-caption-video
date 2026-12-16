@@ -17,7 +17,9 @@ describe('translator registry', () => {
       'google',
       'baidu',
       'baidu-llm',
+      'baidu-llm-nmt',
       'baidu-domain',
+      'baidu-doc',
     ]);
     expect(Object.keys(translators).sort()).toEqual(translationBackends.map((b) => b.id).sort());
     for (const backend of translationBackends)
@@ -30,12 +32,14 @@ describe('translator registry', () => {
     expect(isTranslationBackend('google')).toBe(true);
     expect(isTranslationBackend('baidu')).toBe(true);
     expect(isTranslationBackend('baidu-llm')).toBe(true);
+    expect(isTranslationBackend('baidu-llm-nmt')).toBe(true);
     expect(isTranslationBackend('baidu-domain')).toBe(true);
+    expect(isTranslationBackend('baidu-doc')).toBe(true);
     expect(isTranslationBackend('deepl-pro')).toBe(false);
     expect(() => getTranslator('unknown' as never)).toThrow('未知的翻译后端');
   });
 
-  it('probes all six backends independently', async () => {
+  it('probes all backends independently', async () => {
     // Keep the online probes (and the local LLM probe) off the real network.
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 429 })));
     const statuses = await probeTranslators();
@@ -46,7 +50,9 @@ describe('translator registry', () => {
       'google',
       'baidu',
       'baidu-llm',
+      'baidu-llm-nmt',
       'baidu-domain',
+      'baidu-doc',
     ]);
     for (const status of statuses) {
       expect(typeof status.available).toBe('boolean');
