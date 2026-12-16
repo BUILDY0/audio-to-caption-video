@@ -3,15 +3,16 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { readFile, writeFile, rename } from 'node:fs/promises';
 import {
+  CAPTION_TEXT_MAX,
   formSchema,
-  videoPropsSchema,
-  captionSchema,
+  videoPropsDraftSchema,
+  captionDraftSchema,
   type FormSettings,
   type VideoProps,
   type Caption,
 } from '../src/schema';
 import { toSrt, validateTimeline } from '../src/caption-utils';
-import { preserveAsrCaptions } from '../src/asr-captions';
+import { overlongCaptionLines, preserveAsrDraftCaptions } from '../src/asr-captions';
 import {
   isTranslationLanguage,
   translationLanguageLabel,
@@ -197,7 +198,8 @@ export class BatchQueue extends EventEmitter {
           delete legacy.translations;
         }
         if (job.props) {
-          job.props = videoPropsSchema.parse(job.props);
+          // 存量任务字幕按旧上限生成：放宽 lines 的单行上限，其余渲染契约照旧；不改写存量数据。
+          job.props = videoPropsDraftSchema.parse(job.props);
           job.transcriptionConfig ??= getTranscriptionConfig(job.settings);
         }
         if (
@@ -276,13 +278,15 @@ export class BatchQueue extends EventEmitter {
   approve(id: string, rawLines: unknown) {
     const job = this.get(id);
     if (job.status !== 'awaiting-review' || !job.props) throw new Error('任务当前不在校对阶段');
-    const parsed = captionSchema.array().parse(rawLines);
+    // 人工校对可越界：【每行字数限制】只在前端作为可选工具，服务端不再按字数拒绝。
+    const parsed = captionDraftSchema.array().parse(rawLines);
     const lines = validateTimeline(parsed, job.props.durationMs);
     this.update(job, {
       props: { ...job.props, lines },
       status: 'render-pending',
       stage: '校对已确认，等待渲染',
       progress: 40,
+      notice: undefined,
     });
     this.pump();
     return job;
@@ -332,7 +336,7 @@ export class BatchQueue extends EventEmitter {
     if (this.translating.has(job.id)) throw new Error('该任务的译文正在生成，请稍候再保存');
     if (!job.translation?.url || !job.props)
       throw new Error('任务还没有关联译文字幕，无法保存译文');
-    const lines = validateTimeline(captionSchema.array().parse(rawLines), job.props.durationMs);
+    const lines = validateTimeline(captionDraftSchema.array().parse(rawLines), job.props.durationMs);
     await this.services.writeFile(
       path.join(OUT, translationOutputFile(job.translation.url)),
       toSrt(lines),
@@ -425,7 +429,7 @@ export class BatchQueue extends EventEmitter {
         '旧任务没有保留原始模型分段，需要重新转录才能获取，不能从切过的字幕反推准确时间',
       );
     return {
-      lines: preserveAsrCaptions(job.sourceCaptions, job.props.durationMs),
+      lines: preserveAsrDraftCaptions(job.sourceCaptions, job.props.durationMs),
       notice: '仅恢复为草稿，未保存；将替换当前文字校对，请确认后再保存。',
     };
   }
@@ -453,12 +457,12 @@ export class BatchQueue extends EventEmitter {
       throw new Error('该任务还没有字幕，请先重新转录');
     const lines = job.props
       ? validateTimeline(
-          captionSchema.array().parse(input.lines ?? job.props.lines),
+          captionDraftSchema.array().parse(input.lines ?? job.props.lines),
           job.props.durationMs,
         )
       : undefined;
     const props = job.props
-      ? videoPropsSchema.parse({ ...job.props, ...settings, title: settings.title, lines })
+      ? videoPropsDraftSchema.parse({ ...job.props, ...settings, title: settings.title, lines })
       : undefined;
     // 成片是否过期只看会影响渲染内容的改动；转录参数变化由派生的 needsTranscription 表达。
     // 误改转录参数再改回来属于纯往返，不应把成片标为「旧版」或退回待渲染。
@@ -750,13 +754,20 @@ export class BatchQueue extends EventEmitter {
       finishedAt: undefined,
     });
     if (!job.props) {
-      const hasLines = await this.runStage(job, signal, (slot) =>
+      const { hasLines, overlong } = await this.runStage(job, signal, (slot) =>
         this.transcribeStage(job, signal, slot),
       );
-      if (job.settings.review) {
+      // 转录结果超长不终止任务：保留原始稿并强制进入待校对，由人工拆分后再渲染。
+      const reason = overlong.length
+        ? `等待人工校对：第 ${overlong.join('、')} 段转录文字超过单行 ${CAPTION_TEXT_MAX} 字，请拆分后再渲染`
+        : hasLines
+          ? '等待人工校对'
+          : '未识别到语音，请校对或检查模型 / 语言';
+      if (overlong.length || job.settings.review) {
         this.update(job, {
           status: 'awaiting-review',
-          stage: hasLines ? '等待人工校对' : '未识别到语音，请校对或检查模型 / 语言',
+          stage: reason,
+          ...(overlong.length ? { notice: reason } : {}),
         });
         return;
       }
@@ -876,9 +887,10 @@ export class BatchQueue extends EventEmitter {
       captions = await cpuAdapter.transcribe({ ...req, modelId: cpuModel.id });
     }
     // Model timing takes priority: no character-proportional splitting for new jobs.
-    const lines = preserveAsrCaptions(captions, normalized.durationMs);
+    // 超长行只保留为待校对草稿，不切割、不丢弃，由 execute() 转人工校对并提示。
+    const lines = preserveAsrDraftCaptions(captions, normalized.durationMs);
     signal.throwIfAborted();
-    const props = videoPropsSchema.parse({
+    const props = videoPropsDraftSchema.parse({
       ...job.settings,
       audioSrc: API_ORIGIN + '/media/' + job.id + '.wav',
       durationMs: normalized.durationMs,
@@ -895,7 +907,7 @@ export class BatchQueue extends EventEmitter {
       sourceCaptions: captions.map((c) => ({ ...c })),
       transcriptionConfig: getTranscriptionConfig(job.settings),
     });
-    return lines.length > 0;
+    return { hasLines: lines.length > 0, overlong: overlongCaptionLines(lines) };
   }
   /** 渲染是纯 CPU 阶段，独占一个计算槽直到 renderVideo 返回。 */
   private async renderStage(job: Job, signal: AbortSignal) {

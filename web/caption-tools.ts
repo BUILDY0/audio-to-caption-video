@@ -1,4 +1,4 @@
-import type { Caption } from '../src/schema';
+import { CAPTION_TEXT_MAX, type Caption } from '../src/schema';
 import { activeCaptionIndex } from '../src/caption-utils';
 import { captionLength, insertCaptionRow } from './ui-state';
 
@@ -6,8 +6,8 @@ export { captionLength };
 
 export type CaptionTab = 'original' | 'translation';
 export type CaptionForms = Record<CaptionTab, Caption[]>;
-/** 「每行字数限制」输入框的默认值：一行中等长度的字幕文本。 */
-export const DEFAULT_CHARS_PER_LINE = 200;
+/** 「每行字数限制」默认与转录阶段的单行上限同源；关闭该开关才允许越界。 */
+export const DEFAULT_CHARS_PER_LINE = CAPTION_TEXT_MAX;
 /** 一次快速拆分最多允许分出的行数，避免误填 1 产生成百上千空行。 */
 const MAX_SPLIT_ROWS = 20;
 

@@ -13,7 +13,7 @@ import { ROOT } from './paths';
 import {
   defaultRenderConcurrency,
   renderSettingsSchema,
-  videoPropsSchema,
+  videoPropsDraftSchema,
   type RenderSettings,
   type VideoProps,
 } from '../src/schema';
@@ -72,7 +72,7 @@ export async function renderVideo(
     onProgress?: (progress: number) => void;
   } = {},
 ) {
-  const inputProps = videoPropsSchema.parse(rawProps);
+  const inputProps = videoPropsDraftSchema.parse(rawProps);
   const encoding = options.encoding ?? encodingOptionsFrom(renderSettingsSchema.parse({}));
   const serveUrl = await getBundle();
   options.signal?.throwIfAborted();
@@ -108,7 +108,7 @@ export async function renderVideo(
   }
 }
 export async function renderPreview(props: VideoProps, output: string, frame = 0) {
-  const inputProps = videoPropsSchema.parse(props);
+  const inputProps = videoPropsDraftSchema.parse(props);
   const serveUrl = await getBundle();
   await withBrowser(async (browser) => {
     const composition = await selectComposition({

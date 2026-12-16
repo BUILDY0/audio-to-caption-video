@@ -6,7 +6,7 @@ import {
   toCaptionFile,
   toTxt,
 } from '../web/caption-files';
-import type { Caption } from '../src/schema';
+import { CAPTION_TEXT_MAX, type Caption } from '../src/schema';
 
 const draft: Caption[] = [
   { text: '第一句', startMs: 0, endMs: 2800 },
@@ -97,9 +97,11 @@ describe('校对弹窗的 SRT / TXT 导入导出', () => {
     expect(() =>
       parseCaptionFile('1\n00:00:05,000 --> 00:00:03,000\nA', 'edited.srt', draft, durationMs),
     ).toThrow(/结束时间必须晚于开始时间/);
-    expect(() =>
-      parseCaptionFile('x'.repeat(501) + '\n第二句', 'edited.txt', draft, durationMs),
-    ).toThrow(/文字不能为空且不超过 500 字/);
+    // 关闭「每行字数限制」后导入可越界；字数上限只在转录阶段触发待校对。
+    expect(
+      parseCaptionFile('x'.repeat(CAPTION_TEXT_MAX + 1) + '\n第二句', 'edited.txt', draft, durationMs)[0]
+        .text,
+    ).toHaveLength(CAPTION_TEXT_MAX + 1);
   });
   it('导出文件名沿用任务名并过滤非法字符', () => {
     expect(captionFileName('我的 音频.wav', 'srt')).toBe('我的 音频.srt');

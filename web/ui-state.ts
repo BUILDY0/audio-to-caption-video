@@ -1,4 +1,9 @@
-import { captionSchema, formSchema, type FormSettings, type Caption } from '../src/schema';
+import {
+  captionDraftSchema,
+  formSchema,
+  type FormSettings,
+  type Caption,
+} from '../src/schema';
 import { translationBackends, translationLanguageLabel } from '../src/translation-languages';
 import { validateTimeline } from '../src/caption-utils';
 import type { Job } from '../server/batch';
@@ -386,7 +391,7 @@ export function captionProblem(
   durationMs: number,
   options: CaptionProblemOptions = {},
 ) {
-  const parsed = captionSchema.array().safeParse(lines);
+  const parsed = captionDraftSchema.array().safeParse(lines);
   if (!parsed.success) {
     const path = parsed.error.issues[0]?.path[0];
     const index = typeof path === 'number' ? path + 1 : 1;

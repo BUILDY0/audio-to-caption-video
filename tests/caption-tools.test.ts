@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import type { Caption } from '../src/schema';
+import { CAPTION_TEXT_MAX, type Caption } from '../src/schema';
 import {
   DEFAULT_CHARS_PER_LINE,
   applySplitPlan,
@@ -31,7 +31,7 @@ const forms = (text = '一二三四五六七八九十'): CaptionForms => ({
 describe('快速拆分与字数限制', () => {
   it('按 Unicode 码点计算字数，默认限制为合理值', () => {
     expect(captionLength(' 中文\n译句 ')).toBe(5);
-    expect(DEFAULT_CHARS_PER_LINE).toBe(200);
+    expect(DEFAULT_CHARS_PER_LINE).toBe(CAPTION_TEXT_MAX);
     expect(splitFactor('一'.repeat(9), 4)).toBe(3);
     expect(splitFactor('短', 4)).toBe(1);
     expect(splitFactor('一'.repeat(9), 0)).toBe(1);
@@ -70,6 +70,11 @@ describe('快速拆分与字数限制', () => {
     expect(captionProblem(overlap, 9000, { noOverlap: false })).toBe('');
     expect(captionProblem([line('长长长', 0, 1000)], 9000, { maxChars: 2 })).toContain('每行 2 字限制');
     expect(captionProblem([line('长长长', 0, 1000)], 9000, { maxChars: 5 })).toBe('');
+    const overlong = [line('x'.repeat(CAPTION_TEXT_MAX + 1), 0, 1000)];
+    expect(captionProblem(overlong, 9000, { noOverlap: false })).toBe('');
+    expect(
+      captionProblem(overlong, 9000, { noOverlap: false, maxChars: DEFAULT_CHARS_PER_LINE }),
+    ).toContain(`每行 ${CAPTION_TEXT_MAX} 字限制`);
     expect(captionProblem([line('', 0, 1000)], 9000, { noOverlap: false })).toMatch(/填写文字/);
     expect(captionProblem([line('A', 0, 10000)], 9000, { noOverlap: false })).toMatch(/不超过音频时长/);
     expect(captionProblem([line('A', 0, 1000), line('', 1000, 2000)], 9000)).toContain('第 2 行');

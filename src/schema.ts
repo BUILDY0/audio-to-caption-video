@@ -1,14 +1,18 @@
 import { z } from 'zod';
 import { zColor } from '@remotion/zod-types';
 import { translationBackendIds, translationLanguageCodes } from './translation-languages';
+/** 单行字幕（转录文稿与译文共用）的字符上限，按 Unicode 码点计。 */
+export const CAPTION_TEXT_MAX = 250;
 export const captionSchema = z
   .object({
-    text: z.string().trim().min(1).max(500),
+    text: z.string().trim().min(1).max(CAPTION_TEXT_MAX),
     startMs: z.number().finite().nonnegative(),
     endMs: z.number().finite().positive(),
   })
   .refine((c) => c.endMs > c.startMs, { message: '结束时间必须晚于开始时间' });
 export type Caption = z.infer<typeof captionSchema>;
+/** 待校对草稿：只放宽单行字符上限，结构与时间轴校验不变。用于载入存量任务、保存转录原始稿。 */
+export const captionDraftSchema = captionSchema.safeExtend({ text: z.string().trim().min(1) });
 const evenDimension = z
   .number()
   .int()
@@ -46,6 +50,10 @@ export const videoPropsSchema = z.object({
     })
     .prefault({}),
   mode: z.literal('B-cumulative').default('B-cumulative'),
+});
+/** 与 videoPropsSchema 同构，仅 lines 允许超出单行上限的待校对草稿 / 存量字幕。 */
+export const videoPropsDraftSchema = videoPropsSchema.safeExtend({
+  lines: z.array(captionDraftSchema),
 });
 export type VideoProps = z.infer<typeof videoPropsSchema>;
 // Mirrors @remotion/renderer's own default: round(min(8, max(1, cores / 2))).

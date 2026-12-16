@@ -1,6 +1,6 @@
 import { Composition } from 'remotion';
 import { Video } from './Video';
-import { demoProps, videoPropsSchema } from './schema';
+import { demoProps, videoPropsDraftSchema } from './schema';
 import { getVideoMetadata } from './layout';
 export const Root = () => (
   <Composition
@@ -8,7 +8,7 @@ export const Root = () => (
     component={Video}
     {...getVideoMetadata(demoProps)}
     defaultProps={demoProps}
-    schema={videoPropsSchema}
+    schema={videoPropsDraftSchema}
     calculateMetadata={({ props }) => ({ ...getVideoMetadata(props), props })}
   />
 );

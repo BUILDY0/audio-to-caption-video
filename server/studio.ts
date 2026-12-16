@@ -2,14 +2,14 @@ import path from 'node:path';
 import net from 'node:net';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { access, mkdir, writeFile, rename } from 'node:fs/promises';
-import { videoPropsSchema, type VideoProps } from '../src/schema';
+import { videoPropsDraftSchema, type VideoProps } from '../src/schema';
 import { validateTimeline } from '../src/caption-utils';
 import { ROOT, DATA, UPLOADS, API_ORIGIN } from './paths';
 import { isKnownImageUrl } from './presets';
 const PORT = 3002;
 export const STUDIO_URL = 'http://localhost:' + PORT + '/Audiogram';
 export function normalizeStudioProps(raw: unknown): VideoProps {
-  const props = videoPropsSchema.parse(raw);
+  const props = videoPropsDraftSchema.parse(raw);
   const url = new URL(props.audioSrc, API_ORIGIN);
   if (url.origin !== API_ORIGIN || !/^\/media\/(demo|[a-f0-9-]{36})\.wav$/.test(url.pathname))
     throw new Error('工作台音频必须是已上传并归一化的本机音频');

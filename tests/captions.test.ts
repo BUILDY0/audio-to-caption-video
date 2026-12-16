@@ -5,7 +5,14 @@ import {
   captionAtTime,
   validateTimeline,
 } from '../src/caption-utils';
-import { captionSchema, formSchema, videoPropsSchema, demoProps } from '../src/schema';
+import {
+  CAPTION_TEXT_MAX,
+  captionSchema,
+  formSchema,
+  videoPropsSchema,
+  videoPropsDraftSchema,
+  demoProps,
+} from '../src/schema';
 import { normalizeGpuTimeline } from '../server/asr/faster-whisper';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -124,6 +131,16 @@ describe('行级字幕契约', () => {
   it('拒绝无效的单行时间', () => {
     expect(captionSchema.safeParse({ text: 'A', startMs: 100, endMs: 10 }).success).toBe(false);
     expect(captionSchema.safeParse({ text: '', startMs: 0, endMs: 10 }).success).toBe(false);
+  });
+  it('校对草稿 schema 只放宽单行字数，其余渲染契约不变', () => {
+    const long = 'x'.repeat(CAPTION_TEXT_MAX + 1);
+    const lines = [{ text: long, startMs: 0, endMs: 1000 }];
+    expect(videoPropsDraftSchema.safeParse({ ...demoProps, lines }).success).toBe(true);
+    expect(videoPropsSchema.safeParse({ ...demoProps, lines }).success).toBe(false);
+    expect(
+      videoPropsDraftSchema.safeParse({ ...demoProps, lines: [{ ...lines[0], endMs: -1 }] })
+        .success,
+    ).toBe(false);
   });
   it('所有 GUI 默认值可用，无用户配置文件', () => {
     const form = formSchema.parse({});

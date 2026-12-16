@@ -14,8 +14,8 @@ import {
   defaultForm,
   demoProps,
   formSchema,
-  videoPropsSchema,
-  captionSchema,
+  videoPropsDraftSchema,
+  captionDraftSchema,
   type FormSettings,
   type Caption,
 } from '../src/schema';
@@ -355,8 +355,8 @@ export function App() {
     if (validated.success) lastValid.current = validated.data;
     const settings = validated.success ? validated.data : lastValid.current;
     // 工作台预览始终使用任务已保存的字幕，校对草稿只作用于弹窗内预览。
-    const lines = source.lines.filter((line) => captionSchema.safeParse(line).success);
-    return videoPropsSchema.parse({
+    const lines = source.lines.filter((line) => captionDraftSchema.safeParse(line).success);
+    return videoPropsDraftSchema.parse({
       ...source,
       ...settings,
       audioSrc: localUrl(source.audioSrc),
@@ -374,9 +374,9 @@ export function App() {
   // 弹窗预览使用暂存的草稿；未暂存时仍显示任务已保存的字幕。
   const captionPreviewProps = useMemo(() => {
     const lines = (activeDraft?.lines ?? editing?.props?.lines ?? []).filter(
-      (line) => captionSchema.safeParse(line).success,
+      (line) => captionDraftSchema.safeParse(line).success,
     );
-    return videoPropsSchema.parse({ ...previewProps, lines });
+    return videoPropsDraftSchema.parse({ ...previewProps, lines });
   }, [previewProps, activeDraft, editing]);
   function canLeave() {
     if (lock) return false;

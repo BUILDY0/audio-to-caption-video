@@ -1,4 +1,4 @@
-import { captionSchema, type Caption } from '../src/schema';
+import { captionDraftSchema, type Caption } from '../src/schema';
 import { parseSrt, toSrt, validateTimeline } from '../src/caption-utils';
 
 export { parseCaptionTime, parseTimeline } from '../src/caption-utils';
@@ -49,14 +49,14 @@ export function parseCaptionFile(
   const content = normalize(text);
   const raw = /\.srt$/i.test(fileName) ? parseSrt(content) : parseTxt(content, current);
   if (!raw.length) throw new Error('文件中没有可导入的字幕段');
-  const parsed = captionSchema.array().safeParse(raw);
+  const parsed = captionDraftSchema.array().safeParse(raw);
   if (!parsed.success) {
     const issue = parsed.error.issues[0];
     const index = typeof issue.path[0] === 'number' ? issue.path[0] + 1 : 1;
     const detail =
       issue.path.length > 1
         ? issue.path[1] === 'text'
-          ? '文字不能为空且不超过 500 字'
+          ? '文字不能为空'
           : '开始/结束时间必须为非负有限数'
         : issue.message;
     throw new Error(`第 ${index} 段字幕不合法：${detail}`);

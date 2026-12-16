@@ -107,7 +107,7 @@ export function CaptionEditor({
   // 锁定时间轴：翻译 tab 只改文字；原始 tab 的结构操作与暂存要同步翻译 tab。
   const [lockTimeline, setLockTimeline] = useState(false);
   const [noOverlap, setNoOverlap] = useState(true);
-  const [limitOn, setLimitOn] = useState(false);
+  const [limitOn, setLimitOn] = useState(true);
   const [charLimit, setCharLimit] = useState(DEFAULT_CHARS_PER_LINE);
   const [splitPrompt, setSplitPrompt] = useState<{ mode: 'row' | 'all'; index?: number } | null>(
     null,
@@ -559,7 +559,7 @@ export function CaptionEditor({
                 />
                 锁定时间轴
               </label>
-              <label className="checkbox tool-check" title="开启后表单校验每行字数">
+              <label className="checkbox tool-check" title="开启后表单校验每行字数；关闭则允许校对时越界">
                 <input
                   type="checkbox"
                   checked={limitOn}
@@ -571,10 +571,9 @@ export function CaptionEditor({
                 className="tool-number"
                 type="number"
                 min={1}
-                max={500}
                 aria-label="每行限制字符数"
                 value={charLimit}
-                onChange={(e) => setCharLimit(Math.max(1, Math.min(500, Number(e.target.value) || 1)))}
+                onChange={(e) => setCharLimit(Math.max(1, Number(e.target.value) || 1))}
               />
               {!countsMatch && translationAvailable && (
                 <span className="tool-warning">两边行数不一致，锁定时间轴 / 同步时间轴不可用</span>
@@ -708,7 +707,7 @@ export function CaptionEditor({
                           className="caption-edit"
                           aria-label={'第' + (index + 1) + '行字幕'}
                           rows={2}
-                          maxLength={500}
+                          maxLength={limitOn ? charLimit : undefined}
                           value={line.text}
                           onFocus={() => seekTo(line.startMs / 1000)}
                           onChange={(e) => patchTime(index, { text: e.target.value })}
@@ -847,7 +846,6 @@ export function CaptionEditor({
                 className="tool-number wide"
                 type="number"
                 min={1}
-                max={500}
                 value={splitLimit}
                 onChange={(e) => setSplitLimit(e.target.value)}
                 onKeyDown={(e) => {

@@ -1,6 +1,6 @@
 import type { readFile as readFileType } from 'node:fs/promises';
 import { BatchQueue, type Job } from '../server/batch';
-import { defaultForm } from '../src/schema';
+import { CAPTION_TEXT_MAX, defaultForm } from '../src/schema';
 const until = async (check: () => boolean) => {
   for (let i = 0; i < 100; i++) {
     if (check()) return;
@@ -76,6 +76,30 @@ describe('批量队列状态机（注入模拟外部引擎）', () => {
     expect(job.props?.width).toBe(1280);
     expect(job.props?.height).toBe(720);
     expect(job.props?.fps).toBe(24);
+  });
+  it('转录单行超限仍保留原始稿并强制待校对，关闭字数限制后越界也能确认渲染', async () => {
+    const long = 'x'.repeat(CAPTION_TEXT_MAX + 20);
+    const queue = createQueue({
+      selectAdapter: async () => ({
+        adapter: {
+          id: 'whisper-cpp',
+          isAvailable: async () => true,
+          transcribe: async () => [{ text: long, startMs: 0, endMs: 1000 }],
+        },
+        modelId: 'tiny.en',
+      }),
+    });
+    const [job] = queue.submit({
+      files: [{ assetId: 'a' }],
+      settings: { ...defaultForm, review: false },
+    });
+    await until(() => job.status === 'awaiting-review');
+    expect(job.stage).toContain(`超过单行 ${CAPTION_TEXT_MAX} 字`);
+    expect(job.notice).toContain('第 1 段');
+    expect(job.props?.lines[0].text).toBe(long);
+    queue.approve(job.id, job.props!.lines);
+    await until(() => job.status === 'done');
+    expect(job.props?.lines[0].text).toBe(long);
   });
   it('拒绝空批次、缺失资产和过量并发', () => {
     const queue = createQueue();

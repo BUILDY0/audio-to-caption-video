@@ -23,7 +23,7 @@ import { studioManager } from './studio';
 import { modelManager } from './models/manager';
 import { gpuAdapter } from './asr/router';
 import { ensureDemo } from './demo';
-import { videoPropsSchema, formSchema } from '../src/schema';
+import { videoPropsDraftSchema, formSchema } from '../src/schema';
 import {
   isTranslationBackend,
   isTranslationLanguage,
@@ -495,7 +495,7 @@ export async function buildApp() {
     const { id } = idSchema.parse(req.body);
     const job = batchQueue.get(id);
     if (!job.props) throw new Error('转录完成后才能预览真实字幕');
-    return { inputProps: videoPropsSchema.parse(job.props), compositionId: 'Audiogram' };
+    return { inputProps: videoPropsDraftSchema.parse(job.props), compositionId: 'Audiogram' };
   });
   app.get('/api/batch/status', async (req, reply) => {
     reply.hijack();
