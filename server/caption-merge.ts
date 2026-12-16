@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { readFile, writeFile, rename, rm, stat } from 'node:fs/promises';
-import { captionSchema, type Caption } from '../src/schema';
+import { captionDraftSchema, type Caption } from '../src/schema';
 import { parseSrt, toSrt, validateTimeline } from '../src/caption-utils';
 import {
   isTranslationLanguage,
@@ -102,7 +102,7 @@ export function concatCaptions(ids: string[], jobs: Job[], durations: number[]) 
     offset += duration;
   }
   return {
-    lines: validateTimeline(captionSchema.array().parse(lines), offset),
+    lines: validateTimeline(captionDraftSchema.array().parse(lines), offset),
     sources,
     durationMs: offset,
   };
@@ -309,7 +309,7 @@ export class CaptionMergeManager extends EventEmitter {
     let createdFile = '';
     try {
       const content = await this.services.readFile(path.join(OUT, record.name), 'utf8');
-      const lines = validateTimeline(captionSchema.array().parse(parseSrt(content)), durationMs);
+      const lines = validateTimeline(captionDraftSchema.array().parse(parseSrt(content)), durationMs);
       if (!lines.length) throw new Error('合并字幕文件没有字幕段');
       onRatio?.(0.1);
       const texts = await this.services.getTranslator(backend).translate(

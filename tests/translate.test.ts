@@ -5,7 +5,7 @@ import {
   translationLanguageLabel,
   translationLanguages,
 } from '../src/translation-languages';
-import type { Caption } from '../src/schema';
+import { CAPTION_TEXT_MAX, type Caption } from '../src/schema';
 
 const lines: Caption[] = [
   { text: 'Hello world', startMs: 0, endMs: 1500 },
@@ -28,10 +28,11 @@ describe('translated caption timeline', () => {
     expect(applyTranslations(lines, ['  译\n文  ', '第二行'], 3200)[0].text).toBe('译 文');
   });
 
-  it('rejects mismatched, empty and overlong translations', () => {
+  it('rejects mismatched, empty and invalid-timeline translations, but allows long cues', () => {
     expect(() => applyTranslations(lines, ['只译了一段'], 3200)).toThrow('段数不一致');
     expect(() => applyTranslations(lines, ['译文', '  '], 3200)).toThrow('译文为空');
-    expect(() => applyTranslations(lines, ['很'.repeat(501), '第二行'], 3200)).toThrow('字幕格式');
+    const long = '很'.repeat(CAPTION_TEXT_MAX + 50);
+    expect(applyTranslations(lines, [long, '第二行'], 3200)[0].text).toBe(long);
     expect(() => applyTranslations(lines, ['译文', '第二行'], 1000)).toThrow('字幕格式');
   });
 });

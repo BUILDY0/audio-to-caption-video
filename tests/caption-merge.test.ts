@@ -14,7 +14,7 @@ import {
   captionMergeFilename,
   concatCaptions,
 } from '../server/caption-merge';
-import { defaultForm, videoPropsSchema, type Caption } from '../src/schema';
+import { CAPTION_TEXT_MAX, defaultForm, videoPropsDraftSchema, type Caption } from '../src/schema';
 import { srtTimestamp, toSrt } from '../src/caption-utils';
 import type { Job } from '../server/batch';
 import { ROOT } from '../server/paths';
@@ -28,7 +28,7 @@ const job = (id: string, durationMs: number, lines: Caption[]): Job => ({
   progress: 100,
   stage: '',
   settings: defaultForm,
-  props: videoPropsSchema.parse({ audioSrc: '/media/' + id + '.wav', durationMs, lines }),
+  props: videoPropsDraftSchema.parse({ audioSrc: '/media/' + id + '.wav', durationMs, lines }),
   output: '/outputs/' + id + '.mp4',
   createdAt: '',
   stem: id,
@@ -111,6 +111,24 @@ describe('合并字幕的文本顺序与成片时间轴偏移', () => {
     expect(() => concatCaptions(['a', 'b'], jobs, [1100])).toThrow('时长数量');
     expect(() => concatCaptions(['a', 'b'], jobs, [1100, 0])).toThrow('成片时长');
     expect(jobs[0].props!.lines[1].text).toBe('A2');
+  });
+  it('合并字幕不受单行字数上限影响', () => {
+    const long = 'x'.repeat(CAPTION_TEXT_MAX + 50);
+    const longJob = job('long', 1000, [{ text: long, startMs: 0, endMs: 1000 }]);
+    expect(concatCaptions(['long'], [longJob], [1000]).lines[0].text).toBe(long);
+  });
+  it('已合成字幕的译文同样不受单行字数上限影响', async () => {
+    const long = 'x'.repeat(CAPTION_TEXT_MAX + 50);
+    const longJob = job('long', 1000, [{ text: long, startMs: 0, endMs: 1000 }]);
+    const h = harness(
+      async (texts) => texts.map((text) => '译' + text),
+      undefined,
+      { long: 1100, b: 2100 },
+    );
+    const { merge } = await h.manager.create(['long', 'b'], [longJob, jobs[1]]);
+    await h.manager.translateRecord(merge.id, 'en', 'deepl');
+    const translated = h.written.get(decodeURIComponent(merge.translation!.url.split('/').pop()!))!;
+    expect(translated).toContain('译' + long);
   });
 });
 describe('合并字幕记录', () => {

@@ -1,4 +1,4 @@
-import { CAPTION_TEXT_MAX, captionSchema, type Caption } from '../src/schema';
+import { captionDraftSchema, type Caption } from '../src/schema';
 import { validateTimeline } from '../src/caption-utils';
 import {
   translationBackends,
@@ -99,13 +99,12 @@ export function applyTranslations(
   });
   try {
     return validateTimeline(
-      captionSchema.array().parse(lines.map((line, index) => ({ ...line, text: texts[index] }))),
+      captionDraftSchema
+        .array()
+        .parse(lines.map((line, index) => ({ ...line, text: texts[index] }))),
       durationMs,
     );
   } catch (e) {
-    throw new Error(
-      `译文不符合字幕格式（单段最长 ${CAPTION_TEXT_MAX} 字）：` +
-        (e instanceof Error ? e.message : String(e)),
-    );
+    throw new Error('译文不符合字幕格式：' + (e instanceof Error ? e.message : String(e)));
   }
 }
