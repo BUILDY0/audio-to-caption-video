@@ -124,8 +124,11 @@ describe('校对弹窗功能接线', () => {
     expect(app).toContain('syncSkippedTranslationSetting');
     expect(app).toContain('translationReadUrl');
     expect(app).toContain('captionForms.original, true, settingsOverride');
-    expect(app).toContain('lock || captionError) return false');
+    expect(app).toContain('if (!captionForm || !editor || !editing?.props || lock) return false;');
+    expect(editor()).toContain('暂存与预览不限制字数、也不做表单校验');
+    expect(editor()).toContain('暂存与预览不校验字数或表单');
     expect(editor()).toContain('if (!onStage(lockTimeline)) return;');
+    expect(editor()).not.toContain('maxLength');
   });
   it('当前行高亮独立按播放位置计算，不受快速定位与滚动跟随开关影响', () => {
     const source = editor();

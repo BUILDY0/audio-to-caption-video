@@ -1208,8 +1208,8 @@ export function App() {
   }
   /** 暂存只作用于当前 tab；锁定时间轴时原始 tab 的暂存还会同步并暂存翻译 tab。 */
   function stageDraft(lockTimeline = false): boolean {
-    // 只校验当前 tab：另一 tab 的校验问题不该让这里的暂存静默失败。
-    if (!captionForm || !editor || !editing?.props || lock || captionError) return false;
+    // 暂存只生成预览草稿，不做表单校验（含每行字数限制）；保存 / 渲染时才校验。
+    if (!captionForm || !editor || !editing?.props || lock) return false;
     const jobId = editor.jobId;
     if (captionTab === 'translation') {
       setTranslationDraft({ jobId, lines: captionForms.translation.map((line) => ({ ...line })) });

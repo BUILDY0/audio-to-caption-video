@@ -593,8 +593,9 @@ export function CaptionEditor({
                 </button>
                 <button
                   className="button small primary"
-                  disabled={busy || Boolean(paneError)}
-                  title={`把当前${tabLabel(tab)}编辑内容存为草稿并刷新右侧预览，不关闭弹窗`}
+                  // 暂存与预览不限制字数、也不做表单校验：先能看到画面才能调时间轴，保存时才校验。
+                  disabled={busy}
+                  title={`把当前${tabLabel(tab)}编辑内容存为草稿并刷新右侧预览，不关闭弹窗；暂存与预览不校验字数或表单`}
                   onClick={() => onStage(lockTimeline)}
                 >
                   暂存并预览
@@ -707,7 +708,7 @@ export function CaptionEditor({
                           className="caption-edit"
                           aria-label={'第' + (index + 1) + '行字幕'}
                           rows={2}
-                          maxLength={limitOn ? charLimit : undefined}
+                          // 不截断输入：粘贴超长文本也要完整保留，越界由表单校验与错误提示告知。
                           value={line.text}
                           onFocus={() => seekTo(line.startMs / 1000)}
                           onChange={(e) => patchTime(index, { text: e.target.value })}
