@@ -76,6 +76,8 @@ export type Job = {
   outputStale?: boolean;
   /** 由 settings / transcriptionConfig / props 派生的镜像值，任何写入路径都会重算。 */
   needsTranscription?: boolean;
+  /** 待校对任务被取消：重试 / 批量开始时回到 awaiting-review，而不是跳过人工校对直接渲染。 */
+  reviewPending?: boolean;
   sourceCaptions?: Caption[];
   transcriptionConfig?: TranscriptionConfig;
 };
@@ -130,6 +132,18 @@ function needsTranscription(job: Job) {
     !job.props ||
     asrConfigChanged(job.transcriptionConfig ?? getTranscriptionConfig(job.settings), job.settings)
   );
+}
+/** 待校对的阶段说明：超长行与空结果都从现有字幕推导，取消后恢复时沿用同一套文案。 */
+function reviewStage(lines: Caption[]) {
+  const overlong = overlongCaptionLines(lines);
+  return {
+    forced: overlong.length > 0,
+    stage: overlong.length
+      ? `等待人工校对：第 ${overlong.join('、')} 段转录文字超过单行 ${CAPTION_TEXT_MAX} 字，请拆分后再渲染`
+      : lines.length
+        ? '等待人工校对'
+        : '未识别到语音，请校对或检查模型 / 语言',
+  };
 }
 /** 去掉只影响转录的四项，用于判断成片内容是否真的需要重新渲染。 */
 function contentSettings(settings: FormSettings) {
@@ -494,6 +508,8 @@ export class BatchQueue extends EventEmitter {
         stem: this.services.safeOutputName(job.name) + '-' + randomUUID().slice(0, 8),
         finishedAt: undefined,
         renderMs: undefined,
+        // 明确要求渲染（含重新转录）即视为确认，不再保留「恢复待校对」标记。
+        reviewPending: undefined,
         ...(transcribe ? { transcriptionMs: undefined, modelUsed: undefined } : {}),
       });
     }
@@ -521,6 +537,18 @@ export class BatchQueue extends EventEmitter {
   }
   retry(id: string) {
     const job = this.get(id);
+    // 待校对任务取消后恢复校对态：不论待校对来自「需校对」开关还是超长行强制，
+    // 都不能让一次取消 / 开始把未经人工确认的字幕推去渲染。
+    if (job.reviewPending && job.props && !needsTranscription(job)) {
+      this.update(job, {
+        status: 'awaiting-review',
+        stage: reviewStage(job.props.lines).stage,
+        progress: 40,
+        finishedAt: undefined,
+        reviewPending: undefined,
+      });
+      return job;
+    }
     return this.edit(id, {
       settings: { ...job.settings, title: job.title },
       render: true,
@@ -535,6 +563,8 @@ export class BatchQueue extends EventEmitter {
       status: 'cancelled',
       stage: '已取消',
       finishedAt: new Date().toISOString(),
+      // 只在待校对态取消时留下标记；其它阶段取消会清掉历史标记。
+      reviewPending: job.status === 'awaiting-review' ? true : undefined,
     });
     this.pump();
     return job;
@@ -754,20 +784,14 @@ export class BatchQueue extends EventEmitter {
       finishedAt: undefined,
     });
     if (!job.props) {
-      const { hasLines, overlong } = await this.runStage(job, signal, (slot) =>
-        this.transcribeStage(job, signal, slot),
-      );
+      await this.runStage(job, signal, (slot) => this.transcribeStage(job, signal, slot));
       // 转录结果超长不终止任务：保留原始稿并强制进入待校对，由人工拆分后再渲染。
-      const reason = overlong.length
-        ? `等待人工校对：第 ${overlong.join('、')} 段转录文字超过单行 ${CAPTION_TEXT_MAX} 字，请拆分后再渲染`
-        : hasLines
-          ? '等待人工校对'
-          : '未识别到语音，请校对或检查模型 / 语言';
-      if (overlong.length || job.settings.review) {
+      const { forced, stage } = reviewStage(job.props!.lines);
+      if (forced || job.settings.review) {
         this.update(job, {
           status: 'awaiting-review',
-          stage: reason,
-          ...(overlong.length ? { notice: reason } : {}),
+          stage,
+          ...(forced ? { notice: stage } : {}),
         });
         return;
       }
@@ -907,7 +931,6 @@ export class BatchQueue extends EventEmitter {
       sourceCaptions: captions.map((c) => ({ ...c })),
       transcriptionConfig: getTranscriptionConfig(job.settings),
     });
-    return { hasLines: lines.length > 0, overlong: overlongCaptionLines(lines) };
   }
   /** 渲染是纯 CPU 阶段，独占一个计算槽直到 renderVideo 返回。 */
   private async renderStage(job: Job, signal: AbortSignal) {

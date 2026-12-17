@@ -238,6 +238,7 @@ export const jobKeyLabels: Record<string, string> = {
   stem: '产物名前缀',
   outputStale: '成片已过期',
   needsTranscription: '待重新转录',
+  reviewPending: '待恢复校对',
   sourceCaptions: '原始模型分段',
   transcriptionConfig: '实际转录配置',
   width: '宽度',

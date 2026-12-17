@@ -892,7 +892,10 @@ describe('批量任务调度', () => {
     expect(jobs[0].status).toBe('cancelled');
     expect(jobs[1].status).toBe('awaiting-review');
     expect(queue.batchAction('start', [jobs[0].id, jobs[1].id]).changed).toBe(2);
-    await until(() => jobs[0].status === 'done' && jobs[1].status === 'done');
+    // 取消过的任务回到待校对；未取消的待校对任务按原设计由批量开始确认渲染。
+    await until(() => jobs[0].status === 'awaiting-review' && jobs[1].status === 'done');
+    queue.approve(jobs[0].id, jobs[0].props!.lines);
+    await until(() => jobs[0].status === 'done');
     expect(queue.batchAction('delete', [jobs[2].id]).changed).toBe(1);
     expect(queue.jobs).toHaveLength(2);
     expect(queue.batchAction('cancel').changed).toBe(0);
@@ -1016,6 +1019,91 @@ describe('取消与开始进行中的任务', () => {
     expect(result.errors).toEqual([]);
     await until(() => job.status === 'awaiting-review');
     await settled(internals);
+  });
+});
+
+describe('待校对任务取消后重新开始', () => {
+  // 「需校对」开关与「转录后先校对」批次都落到 settings.review=true，共用同一条恢复规则。
+  it('需校对任务批量取消再批量开始仍停在待校对，确认后才渲染', async () => {
+    const queue = createQueue();
+    const jobs = queue.submit({
+      files: [{ assetId: 'a' }, { assetId: 'b' }],
+      settings: { ...defaultForm, review: true },
+    });
+    await until(() => jobs.every((job) => job.status === 'awaiting-review'));
+    expect(queue.batchAction('cancel').changed).toBe(2);
+    expect(jobs.every((job) => job.status === 'cancelled')).toBe(true);
+    expect(queue.batchAction('start').changed).toBe(2);
+    expect(jobs.every((job) => job.status === 'awaiting-review')).toBe(true);
+    expect(jobs.every((job) => job.stage === '等待人工校对')).toBe(true);
+    expect(jobs.every((job) => job.props?.lines[0].text === 'original')).toBe(true);
+    expect(jobs.every((job) => job.reviewPending === undefined)).toBe(true);
+    queue.approve(jobs[0].id, [{ text: 'corrected', startMs: 0, endMs: 1000 }]);
+    await until(() => jobs[0].status === 'done');
+    expect(jobs[0].props?.lines[0].text).toBe('corrected');
+    expect(jobs[1].status).toBe('awaiting-review');
+  });
+  it('超长行强制待校对的任务取消再开始仍停在待校对，并保留超长提示', async () => {
+    const long = 'x'.repeat(CAPTION_TEXT_MAX + 20);
+    const queue = createQueue({
+      selectAdapter: async () => ({
+        adapter: {
+          id: 'whisper-cpp',
+          isAvailable: async () => true,
+          transcribe: async () => [{ text: long, startMs: 0, endMs: 1000 }],
+        },
+        modelId: 'tiny.en',
+      }),
+    });
+    const [job] = queue.submit({
+      files: [{ assetId: 'a' }],
+      settings: { ...defaultForm, review: false },
+    });
+    await until(() => job.status === 'awaiting-review');
+    expect(job.notice).toContain('第 1 段');
+    expect(queue.batchAction('cancel', [job.id]).changed).toBe(1);
+    expect(queue.batchAction('start', [job.id]).changed).toBe(1);
+    expect(job.status).toBe('awaiting-review');
+    expect(job.stage).toContain(`超过单行 ${CAPTION_TEXT_MAX} 字`);
+    expect(job.notice).toContain('第 1 段');
+    expect(job.props?.lines[0].text).toBe(long);
+    queue.approve(job.id, job.props!.lines);
+    await until(() => job.status === 'done');
+  });
+  it('单任务重试同样恢复待校对；非待校对态取消不误恢复', async () => {
+    const queue = createQueue();
+    const [reviewJob] = queue.submit({ files: [{ assetId: 'a' }], settings: defaultForm });
+    const [readyJob] = queue.submit({
+      files: [{ assetId: 'b' }],
+      settings: { ...defaultForm, review: false },
+    });
+    await until(() => reviewJob.status === 'awaiting-review' && readyJob.status === 'done');
+    queue.cancel(reviewJob.id);
+    queue.retry(reviewJob.id);
+    expect(reviewJob.status).toBe('awaiting-review');
+    queue.edit(readyJob.id, { settings: { ...readyJob.settings, title: 'new title' } });
+    expect(readyJob.status).toBe('ready');
+    queue.cancel(readyJob.id);
+    expect(readyJob.reviewPending).toBeUndefined();
+    expect(queue.batchAction('start', [readyJob.id]).changed).toBe(1);
+    await until(() => readyJob.status === 'done');
+    expect(reviewJob.status).toBe('awaiting-review');
+  });
+  it('落盘的取消态跨服务重启后仍能恢复待校对', async () => {
+    const first = createQueue();
+    const [job] = first.submit({ files: [{ assetId: 'a' }], settings: defaultForm });
+    await until(() => job.status === 'awaiting-review');
+    first.cancel(job.id);
+    const snapshot = JSON.parse(JSON.stringify(job));
+    const second = createQueue({
+      readFile: (async () => JSON.stringify([snapshot])) as unknown as typeof readFileType,
+    });
+    await second.load();
+    expect(second.jobs[0].status).toBe('cancelled');
+    expect(second.jobs[0].reviewPending).toBe(true);
+    expect(second.batchAction('start').changed).toBe(1);
+    expect(second.jobs[0].status).toBe('awaiting-review');
+    expect(second.jobs[0].stage).toBe('等待人工校对');
   });
 });
 
